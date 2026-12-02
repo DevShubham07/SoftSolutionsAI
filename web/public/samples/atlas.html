@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Atlas — web app sample · SoftSolutionsAI</title>
+<meta name="description" content="Atlas — a product dashboard · ai workspace we designed and built at SoftSolutionsAI. Explore the live front-end here inside our site." />
+<meta name="theme-color" content="#16131f" />
+<link rel="canonical" href="https://www.softsolutionsai.com/samples/atlas.html" />
+<meta property="og:url" content="https://www.softsolutionsai.com/samples/atlas.html" />
+<meta property="og:image" content="https://www.softsolutionsai.com/samples/previews/atlas.jpg" />
+<meta property="og:image:width" content="1100" />
+<meta property="og:image:height" content="688" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://www.softsolutionsai.com/samples/previews/atlas.jpg" />
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": [
+        "ProfessionalService",
+        "Organization"
+      ],
+      "@id": "https://www.softsolutionsai.com/#organization",
+      "name": "SoftSolutionsAI",
+      "legalName": "LABHFORCE SOLUTION PRIVATE LIMITED",
+      "taxID": "06AAGCL4957L1Z0",
+      "url": "https://www.softsolutionsai.com/",
+      "logo": {
+        "@type": "ImageObject",
+        "url": "https://www.softsolutionsai.com/favicon.png",
+        "width": 128,
+        "height": 128
+      },
+      "image": "https://www.softsolutionsai.com/og-default.png",
+      "description": "SoftSolutionsAI is a small engineering studio that ships end-to-end custom software — from restaurant POS to core banking. Talk directly to the engineer who builds it.",
+      "email": "info.softsolutionsai@gmail.com",
+      "contactPoint": [
+        {
+          "@type": "ContactPoint",
+          "contactType": "customer support",
+          "email": "info.softsolutionsai@gmail.com",
+          "telephone": "+91-9258494901",
+          "url": "https://wa.me/919258494901",
+          "availableLanguage": [
+            "English",
+            "Hindi"
+          ]
+        }
+      ],
+      "areaServed": "Worldwide",
+      "knowsAbout": [
+        "Custom software development",
+        "Web application development",
+        "E-commerce platforms",
+        "School / education ERP systems",
+        "Restaurant POS systems",
+        "Core banking software",
+        "AI-assisted software engineering"
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "@id": "https://www.softsolutionsai.com/samples/atlas.html#breadcrumb",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Home",
+          "item": "https://www.softsolutionsai.com/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Samples",
+          "item": "https://www.softsolutionsai.com/samples.html"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Atlas",
+          "item": "https://www.softsolutionsai.com/samples/atlas.html"
+        }
+      ]
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://www.softsolutionsai.com/samples/atlas.html#webpage",
+      "url": "https://www.softsolutionsai.com/samples/atlas.html",
+      "name": "Atlas — sample",
+      "description": "The logged-in workspace of an AI customer-ops app — an assistant that reviews calls and emails, summarises them with cited sources, and drafts replies.",
+      "isPartOf": {
+        "@id": "https://www.softsolutionsai.com/#website"
+      },
+      "breadcrumb": {
+        "@id": "https://www.softsolutionsai.com/samples/atlas.html#breadcrumb"
+      },
+      "mainEntity": {
+        "@id": "https://www.softsolutionsai.com/samples/atlas.html#work"
+      }
+    },
+    {
+      "@type": "CreativeWork",
+      "@id": "https://www.softsolutionsai.com/samples/atlas.html#work",
+      "name": "Atlas",
+      "url": "https://www.softsolutionsai.com/samples/atlas.html",
+      "description": "The logged-in workspace of an AI customer-ops app — an assistant that reviews calls and emails, summarises them with cited sources, and drafts replies.",
+      "genre": "AI operations dashboard web app",
+      "image": "https://www.softsolutionsai.com/samples/previews/atlas.jpg",
+      "creator": {
+        "@id": "https://www.softsolutionsai.com/#organization"
+      }
+    }
+  ]
+}
+</script>
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Atlas — web app sample · SoftSolutionsAI" />
+<meta property="og:description" content="The logged-in inside of a SaaS app — an AI assistant that reviews customer calls & emails, summarises them with cited sources, and drafts replies, in a real workspace with sidebar, chat and tasks." />
+<link rel="icon" href="../favicon.ico?v=2" sizes="any" />
+<link rel="icon" type="image/png" href="../favicon.png?v=2" />
+<link rel="apple-touch-icon" href="../favicon.png?v=2" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500&family=Space+Mono:wght@400;700&display=swap" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.5.0/dist/tabler-icons.min.css" />
+<style>
+:root{
+  --bg-dark:#16131f; --bg-dark-2:#1f1a2e; --bg-dark-3:#14111d;
+  --accent:#4ec98a; --accent-2:#6fd6a1;
+  --accent-amber:#EF9F27; --accent-amber-2:#BA7517;
+  --accent-faint:color-mix(in srgb, #4ec98a 16%, transparent);
+  --accent-soft:color-mix(in srgb, #4ec98a 48%, transparent);
+  --text-on-dark:#f5f4f9; --muted-on-dark:#908ba3;
+  --border-dark:rgba(245,244,249,0.10); --border-dark-strong:rgba(245,244,249,0.20);
+  --font-sans:'Space Grotesk',system-ui,sans-serif; --font-mono:'Space Mono',ui-monospace,monospace;
+  --ease:cubic-bezier(.22,.61,.36,1); --container:1200px; --wide:1440px;
+  --r-sm:4px; --r-md:8px; --r-lg:12px; --r-pill:999px; --bar-h:68px;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+html{scroll-behavior:smooth;}
+body{font-family:var(--font-sans);font-size:16px;line-height:1.6;background:var(--bg-dark);color:var(--text-on-dark);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;}
+::selection{background:var(--accent-amber);color:#1a1a1a;}
+a{color:inherit;}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;}
+
+.btn{display:inline-flex;align-items:center;gap:9px;font-family:var(--font-sans);font-weight:500;font-size:14px;padding:11px 18px;border-radius:var(--r-pill);border:1px solid transparent;cursor:pointer;text-decoration:none;transition:transform .2s var(--ease),border-color .2s var(--ease),color .2s var(--ease),background-color .2s var(--ease);white-space:nowrap;line-height:1;}
+.btn .dot{width:6px;height:6px;border-radius:50%;background:currentColor;}
+.btn--primary{background:var(--accent-amber);color:#1a1a1a;border-color:var(--accent-amber);}
+.btn--primary:hover{transform:translateY(-1px);border-color:var(--accent-amber-2);}
+.btn--ghost{background:transparent;color:var(--text-on-dark);border-color:var(--border-dark-strong);}
+.btn--ghost:hover{border-color:var(--accent);color:var(--accent);transform:translateY(-1px);}
+.btn:focus-visible{outline:2px solid var(--accent-amber);outline-offset:2px;}
+
+/* ---- header ---- */
+.site-header{position:fixed;top:0;left:0;right:0;z-index:300;height:var(--bar-h);background:rgba(22,19,31,0.86);backdrop-filter:blur(12px) saturate(1.1);-webkit-backdrop-filter:blur(12px) saturate(1.1);border-bottom:1px solid var(--border-dark);}
+.nav-inner{height:100%;max-width:var(--wide);margin:0 auto;display:flex;align-items:center;gap:14px;padding:0 max(24px,3vw);}
+.site-brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--text-on-dark);flex:0 0 auto;}
+.brand-mark{display:inline-flex;align-items:center;justify-content:center;width:29px;height:29px;border:1px solid var(--border-dark-strong);border-radius:var(--r-sm);}
+.site-brand .wm{font-weight:500;font-size:18px;letter-spacing:-0.015em;}
+.site-brand .wm .sof{color:var(--accent-amber);}
+.hdr-back{display:inline-flex;align-items:center;gap:7px;font-family:var(--font-mono);font-size:12px;letter-spacing:0.03em;color:var(--muted-on-dark);text-decoration:none;padding-left:14px;margin-left:2px;border-left:1px solid var(--border-dark);transition:color .2s var(--ease);white-space:nowrap;}
+.hdr-back:hover{color:var(--text-on-dark);}
+.hdr-right{display:flex;align-items:center;gap:10px;margin-left:auto;flex:0 0 auto;}
+.hdr-steps{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:12px;color:var(--muted-on-dark);}
+.step-arrow{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border:1px solid var(--border-dark-strong);border-radius:var(--r-md);color:var(--text-on-dark);text-decoration:none;font-size:17px;line-height:1;transition:border-color .2s var(--ease),color .2s var(--ease);}
+.step-arrow:hover{border-color:var(--accent);color:var(--accent);}
+.hdr-cta{background:var(--accent-amber);color:#1a1a1a;font-weight:500;font-size:13px;padding:10px 15px;border-radius:var(--r-pill);text-decoration:none;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;transition:background .2s var(--ease),transform .2s var(--ease);}
+.hdr-cta:hover{background:var(--accent-amber-2);transform:translateY(-1px);}
+.hdr-cta .dot{width:6px;height:6px;border-radius:50%;background:#1a1a1a;}
+.hdr-cta-ic{display:none;font-size:16px;line-height:1;}
+
+main{padding-top:var(--bar-h);}
+.wrap{max-width:var(--container);margin:0 auto;padding:0 max(24px,3vw);}
+.wrap-wide{max-width:var(--wide);margin:0 auto;padding:0 max(24px,3vw);}
+
+/* ---- intro band ---- */
+.intro{padding:42px 0 22px;}
+.eyebrow{display:inline-flex;align-items:center;gap:9px;font-family:var(--font-mono);font-size:12px;letter-spacing:0.10em;text-transform:lowercase;color:var(--muted-on-dark);}
+.eyebrow::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent-soft);}
+.intro h1{font-size:46px;line-height:1.05;font-weight:500;letter-spacing:-0.025em;margin:12px 0 0;}
+.intro .lead{margin:14px 0 0;max-width:62ch;color:var(--muted-on-dark);font-size:17px;line-height:1.55;}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:18px;}
+.chip{font-family:var(--font-mono);font-size:11.5px;letter-spacing:0.02em;color:var(--text-on-dark);background:var(--accent-faint);border:1px solid var(--accent-soft);border-radius:var(--r-pill);padding:5px 11px;white-space:nowrap;}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px;}
+
+/* ---- live demo, framed as a browser window ---- */
+.stage{padding:10px 0 18px;}
+.browser{border:1px solid var(--border-dark-strong);border-radius:14px;overflow:hidden;background:#0e0c16;box-shadow:0 40px 90px -50px rgba(0,0,0,.9);}
+.browser-bar{display:flex;align-items:center;gap:12px;height:46px;padding:0 14px;background:#1c1830;border-bottom:1px solid var(--border-dark);}
+.dots{display:inline-flex;gap:7px;flex:0 0 auto;}
+.dots a{display:block;width:11px;height:11px;border-radius:50%;background-color:#3a3550;background-repeat:no-repeat;background-position:center;background-size:9px 9px;text-decoration:none;cursor:pointer;transition:filter .15s var(--ease);}
+.dots a:hover{filter:brightness(1.05);}
+.dots a:focus-visible{outline:2px solid var(--accent-amber);outline-offset:2px;}
+.dots a:nth-child(1){background-color:#e06d63;}
+.dots a:nth-child(2){background-color:#e3b341;}
+.dots a:nth-child(3){background-color:#4ec98a;}
+.dots:hover a:nth-child(1),.dots a:nth-child(1):focus-visible{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2012%2012%27%3E%3Cpath%20d%3D%27M3.6%203.6l4.8%204.8M8.4%203.6l-4.8%204.8%27%20stroke%3D%27%234d0f0a%27%20stroke-width%3D%271.5%27%20stroke-linecap%3D%27round%27%2F%3E%3C%2Fsvg%3E");}
+.dots:hover a:nth-child(2),.dots a:nth-child(2):focus-visible{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2012%2012%27%3E%3Cpath%20d%3D%27M3.2%206h5.6%27%20stroke%3D%27%235a3d00%27%20stroke-width%3D%271.6%27%20stroke-linecap%3D%27round%27%2F%3E%3C%2Fsvg%3E");}
+.dots:hover a:nth-child(3),.dots a:nth-child(3):focus-visible{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2012%2012%27%3E%3Cpolygon%20points%3D%273%2C3%207%2C3%203%2C7%27%20fill%3D%27%230c5230%27%2F%3E%3Cpolygon%20points%3D%279%2C9%209%2C5%205%2C9%27%20fill%3D%27%230c5230%27%2F%3E%3C%2Fsvg%3E");}
+.urlbar{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:8px;font-family:var(--font-mono);font-size:12px;color:var(--muted-on-dark);background:rgba(0,0,0,.28);border:1px solid var(--border-dark);border-radius:var(--r-pill);padding:5px 14px;max-width:360px;margin:0 auto;}
+.urlbar i.ti{font-size:13px;color:var(--accent);}
+.live{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:11px;letter-spacing:0.04em;color:var(--accent);}
+.live .pulse{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 0 var(--accent-soft);animation:pulse 2s infinite;}
+@keyframes pulse{0%{box-shadow:0 0 0 0 var(--accent-soft);}70%{box-shadow:0 0 0 7px transparent;}100%{box-shadow:0 0 0 0 transparent;}}
+.browser-frame{display:block;width:100%;height:74vh;min-height:520px;border:0;background:#ffffff;}
+.stage-note{margin:12px 2px 0;font-family:var(--font-mono);font-size:12px;color:var(--muted-on-dark);}
+.stage-note a{color:var(--accent);text-decoration:none;}
+.stage-note a:hover{text-decoration:underline;}
+
+/* ---- other samples ---- */
+.more{padding:46px 0 18px;}
+.more h2{font-size:14px;font-family:var(--font-mono);font-weight:400;letter-spacing:0.06em;text-transform:lowercase;color:var(--muted-on-dark);margin:0 0 16px;}
+.more-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+.mini{display:flex;align-items:stretch;gap:0;background:var(--bg-dark-2);border:1px solid var(--border-dark);border-radius:var(--r-lg);overflow:hidden;text-decoration:none;color:var(--text-on-dark);transition:transform .2s var(--ease),border-color .2s var(--ease);}
+.mini.is-eschool{--accent:#5B47E0;}.mini.is-redwood{--accent:#b08d57;}.mini.is-solene{--accent:#EF9F27;}.mini.is-vector{--accent:#7c6cff;}.mini.is-atlas{--accent:#4ec98a;}
+.mini:hover{transform:translateY(-3px);border-color:var(--accent-soft);}
+.mini-shot{width:46%;max-width:220px;aspect-ratio:16/10;height:auto;object-fit:cover;object-position:top center;border-right:1px solid var(--border-dark);background:var(--bg-dark-3);}
+.mini-body{display:flex;flex-direction:column;justify-content:center;gap:4px;padding:16px 18px;}
+.mini-type{font-family:var(--font-mono);font-size:11px;letter-spacing:0.04em;text-transform:lowercase;color:var(--accent);}
+.mini-name{font-weight:500;font-size:20px;letter-spacing:-0.01em;}
+.mini-go{margin-top:6px;font-family:var(--font-mono);font-size:12px;color:var(--muted-on-dark);}
+
+/* ---- footer ---- */
+.site-footer{background:var(--bg-dark);border-top:1px solid var(--border-dark);padding:46px max(24px,3vw) 56px;margin-top:34px;}
+.footer-inner{max-width:var(--wide);margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:18px 40px;}
+.footer-links{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;margin-left:auto;}
+.footer-links a{display:inline-flex;align-items:center;gap:7px;font-family:var(--font-mono);font-size:13px;color:var(--muted-on-dark);text-decoration:none;transition:color .2s var(--ease);}
+.footer-links a:hover{color:var(--accent-amber);}
+.footer-links .dot-wa{width:7px;height:7px;border-radius:50%;background:var(--accent-amber);}
+.footer-copy{flex-basis:100%;font-family:var(--font-mono);font-size:11px;color:var(--muted-on-dark);margin-top:6px;}
+
+@media (max-width:820px){
+  .hdr-back-t{display:none;}
+  .hdr-back{padding-left:11px;}
+  .intro h1{font-size:36px;}
+  .more-grid{grid-template-columns:1fr;}
+  .browser-frame{height:64vh;min-height:440px;}
+  .footer-links{margin-left:0;}
+}
+@media (max-width:560px){
+  .hdr-steps{display:none;}
+  .hdr-cta .dot,.hdr-cta-t{display:none;}
+  .hdr-cta-ic{display:inline-flex;}
+  .hdr-cta{padding:9px 12px;}
+  .browser-frame{height:72vh;}
+  .mini-shot{width:40%;}
+}
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto;}
+  .live .pulse{animation:none;}
+  .btn,.mini,.step-arrow{transition:none;}
+}
+</style>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-BJHB9E66T4"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+  gtag('config', 'G-BJHB9E66T4');
+</script>
+</head>
+<body>
+
+<header class="site-header">
+  <nav class="nav-inner" aria-label="primary">
+    <a class="site-brand" href="../index.html#top" title="SoftSolutionsAI home">
+      <span class="brand-mark" aria-hidden="true"><img src="../favicon.png?v=2" alt="" width="30" height="30" style="width:100%;height:100%;object-fit:cover;border-radius:3px;display:block;" /></span>
+      <span class="wm"><span class="sof">Soft</span>SolutionsAI</span>
+    </a>
+    <a class="hdr-back" href="../samples.html"><i class="ti ti-arrow-left" aria-hidden="true"></i> <span class="hdr-back-t">all samples</span></a>
+    <div class="hdr-right">
+      <span class="hdr-steps" aria-label="Browse samples">
+        <a class="step-arrow" href="vector.html" title="Previous sample: Vector" aria-label="Previous sample: Vector">‹</a>
+        <a class="step-arrow" href="dinevibes.html" title="Next sample: DineVibe Studio" aria-label="Next sample: DineVibe Studio">›</a>
+      </span>
+      <a class="hdr-cta" href="https://wa.me/919258494901?text=Hi%20%E2%80%94%20I%20like%20the%20Atlas%20AI%20web-app%20sample%20on%20your%20site.%20I'd%20like%20something%20similar%20for%20my%20business." target="_blank" rel="noopener"><i class="ti ti-brand-whatsapp hdr-cta-ic" aria-hidden="true"></i><span class="dot"></span><span class="hdr-cta-t">Build mine like this</span></a>
+    </div>
+  </nav>
+</header>
+
+<main>
+  <section class="intro">
+    <div class="wrap">
+      <span class="eyebrow">web app · sample template</span>
+      <h1>Atlas</h1>
+      <p class="lead">The logged-in inside of a SaaS app — an AI assistant that reviews customer calls &amp; emails, summarises them with cited sources, and drafts replies, in a real workspace with sidebar, chat and tasks.</p>
+      <div class="chips"><span class="chip">app dashboard</span><span class="chip">ai assistant</span><span class="chip">cited sources</span><span class="chip">drafts replies</span></div>
+      <div class="actions">
+        <a class="btn btn--primary" href="https://wa.me/919258494901?text=Hi%20%E2%80%94%20I%20like%20the%20Atlas%20AI%20web-app%20sample%20on%20your%20site.%20I'd%20like%20something%20similar%20for%20my%20business." target="_blank" rel="noopener"><span class="dot"></span>Build mine like this</a>
+        <a class="btn btn--ghost" href="sites/atlas.html" target="_blank" rel="noopener">Open full screen <i class="ti ti-arrow-up-right" aria-hidden="true"></i></a>
+      </div>
+    </div>
+  </section>
+
+  <section class="stage" aria-label="Live demo">
+    <div class="wrap-wide">
+      <h2 class="sr-only">Atlas — live web app demo</h2>
+      <div class="browser">
+        <div class="browser-bar">
+          <span class="dots"><a href="../samples.html" title="Close — back to all samples" aria-label="Close: back to all samples"></a><a href="../samples.html" title="Minimize — back to all samples" aria-label="Minimize: back to all samples"></a><a href="sites/atlas.html" target="_blank" rel="noopener" title="Open full screen" aria-label="Open full screen"></a></span>
+          <span class="urlbar"><i class="ti ti-lock" aria-hidden="true"></i>app.atlas.ai</span>
+          <span class="live"><span class="pulse"></span>live demo</span>
+        </div>
+        <iframe class="browser-frame" src="sites/atlas.html" title="Atlas — live web app demo" loading="eager"></iframe>
+      </div>
+      <p class="stage-note">This is the real, working front-end running inside our site — click around. Prefer the whole screen? <a href="sites/atlas.html" target="_blank" rel="noopener">Open it full screen ↗</a></p>
+    </div>
+  </section>
+
+  <section class="more">
+    <div class="wrap-wide">
+      <h2>more samples</h2>
+      <div class="more-grid">
+        <a class="mini is-vector" href="vector.html">
+          <img class="mini-shot" src="previews/vector.jpg" alt="Preview of the Vector sample" loading="lazy" width="1100" height="688" />
+          <span class="mini-body">
+            <span class="mini-type">saas website</span>
+            <span class="mini-name">Vector</span>
+            <span class="mini-go">Open <span aria-hidden="true">→</span></span>
+          </span>
+        </a>
+        <a class="mini is-eschool" href="eschool365.html">
+          <img class="mini-shot" src="previews/eschool365.jpg" alt="Preview of the E-School 365 sample" loading="lazy" width="1100" height="688" />
+          <span class="mini-body">
+            <span class="mini-type">web app</span>
+            <span class="mini-name">E-School 365</span>
+            <span class="mini-go">Open <span aria-hidden="true">→</span></span>
+          </span>
+        </a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <a class="site-brand" href="../index.html#top">
+      <span class="brand-mark" aria-hidden="true"><img src="../favicon.png?v=2" alt="" width="30" height="30" style="width:100%;height:100%;object-fit:cover;border-radius:3px;display:block;" /></span>
+      <span class="wm"><span class="sof">Soft</span>SolutionsAI</span>
+    </a>
+    <div class="footer-links">
+      <a href="../samples.html"><i class="ti ti-arrow-left" aria-hidden="true"></i> all samples</a>
+      <a href="../index.html#top">back to site</a>
+      <a href="../blog.html">Blog</a>
+      <a href="mailto:info.softsolutionsai@gmail.com">info.softsolutionsai@gmail.com</a>
+      <a href="https://wa.me/919258494901" target="_blank" rel="noopener"><span class="dot-wa"></span>WhatsApp</a>
+    </div>
+    <div class="footer-copy">© 2026 SoftSolutionsAI — talk to an engineer, not a sales team. Atlas is a sample build; every project is custom.<br>SoftSolutionsAI is a brand of LABHFORCE SOLUTION PRIVATE LIMITED · GSTIN 06AAGCL4957L1Z0</div>
+  </div>
+</footer>
+</body>
+</html>

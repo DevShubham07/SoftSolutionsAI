@@ -1,0 +1,158 @@
+@import "tailwindcss";
+@import "lenis/dist/lenis.css";
+
+/* Tokens: docs/DESIGN.md is the source of truth. */
+@theme inline {
+  --font-sans: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-space-mono), ui-monospace, monospace;
+}
+
+@theme {
+  --color-paper: #ffffff;
+  --color-stone: #f4f3f0;
+  --color-stone-2: #ebeae5;
+  --color-hair: rgb(15 14 23 / 0.1);
+  --color-ink: #0f0e17;
+  --color-ink-hover: #26243a;
+  --color-graphite: #5b5868;
+  /* DESIGN.md Mute (#8d8a99) is 3.4:1 on Paper: fine for headline line 2 (large text), too light for small text.
+     So small text (eyebrows, meta, labels) uses --color-mute (AA: 5.4 Paper, 4.9 Stone, 4.5 Stone 2). */
+  --color-mute: #6b6878;
+  --color-mute-display: #8d8a99;
+  --color-night: #14122b;
+  --color-night-2: #1d1a3a;
+  --color-night-mute: #8f8bb0;
+  --color-night-line: rgb(255 255 255 / 0.12);
+  --color-accent: #7c6cff;
+  --color-accent-ink: #5b4bdb;
+  --color-accent-wash: #efecff;
+  --color-signal: #ef9f27;
+
+  /* Product-mock palette: only inside UI mockups */
+  --color-ui-ink: #101828;
+  --color-ui-ink-2: #5b6577;
+  --color-ui-line: #e3e7ee;
+  --color-ui-panel: #f6f7f9;
+  --color-ui-ok: #0f9d58;
+  --color-ui-ok-bg: #e8faf1;
+  --color-ui-warn: #c25e00;
+  --color-ui-warn-bg: #fff6e5;
+  --color-ui-bad: #d32f2f;
+  --color-ui-bad-bg: #fdecea;
+
+  --radius-tile: 24px;
+  --radius-panel: 14px;
+
+  --shadow-ring: 0 1px 2px rgb(15 14 23 / 0.04), 0 12px 32px rgb(15 14 23 / 0.06);
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Type scale (desktop / phone sizes from DESIGN.md, fluid between) */
+@utility t-display {
+  font-size: clamp(2.5rem, 1.6rem + 3.6vw, 4rem);
+  font-weight: 500;
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+@utility t-h2 {
+  font-size: clamp(2rem, 1.4rem + 2.4vw, 3rem);
+  font-weight: 500;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+@utility t-h3 {
+  font-size: clamp(1.25rem, 1.2rem + 0.25vw, 1.375rem);
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+@utility t-body {
+  font-size: clamp(1rem, 0.97rem + 0.12vw, 1.0625rem);
+  line-height: 1.6;
+}
+@utility t-number {
+  font-size: clamp(2.5rem, 1.9rem + 2.4vw, 3.5rem);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+@utility t-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* Layout: 1280px content shell, 48px gutters (20px phone); section rhythm */
+@utility shell {
+  width: 100%;
+  max-width: calc(1280px + 2 * 48px);
+  margin-inline: auto;
+  padding-inline: 20px;
+  @media (width >= 48rem) {
+    padding-inline: 48px;
+  }
+}
+/* Half the section gap on each side, so two adjacent sections sit 96px (phone) / 144px (desktop) apart. */
+@utility section-y {
+  padding-block: 48px;
+  @media (width >= 48rem) {
+    padding-block: 72px;
+  }
+}
+/* Toned bands (Stone, Night) pad their own content by the full gap. */
+@utility band-y {
+  padding-block: 96px;
+  @media (width >= 48rem) {
+    padding-block: 144px;
+  }
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--color-paper);
+    color: var(--color-graphite);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    color: var(--color-ink);
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  [id] {
+    scroll-margin-top: 80px;
+  }
+  ::selection {
+    background: var(--color-accent-wash);
+    color: var(--color-ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
