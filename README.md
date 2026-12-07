@@ -1,23 +1,28 @@
-  # CODING AGENTS: READ THIS FIRST
-
-This is a **handoff bundle** from Claude Design (claude.ai/design).
-
-A user mocked up designs in HTML/CSS/JS using an AI design tool, then exported this bundle so a coding agent can implement the designs for real.
-
-## What you should do — IMPORTANT
-
-**Read `softsolutionsaihighfidelity/project/index.html` in full.** The user had this file open when they triggered the handoff, so it's almost certainly the primary design they want built. Read it top to bottom — don't skim. Then **follow its imports**: open every file it pulls in (shared components, CSS, scripts) so you understand how the pieces fit together before you start implementing.
-
-**If anything is ambiguous, ask the user to confirm before you start implementing.** It's much cheaper to clarify scope up front than to build the wrong thing.
-
-## About the design files
-
-The design medium is **HTML/CSS/JS** — these are prototypes, not production code. Your job is to **recreate them pixel-perfectly** in whatever technology makes sense for the target codebase (React, Vue, native, whatever fits). Match the visual output; don't copy the prototype's internal structure unless it happens to fit.
-
-**Don't render these files in a browser or take screenshots unless the user asks you to.** Everything you need — dimensions, colors, layout rules — is spelled out in the source. Read the HTML and CSS directly; a screenshot won't tell you anything they don't.
-
-## Bundle contents
-
-- `softsolutionsaihighfidelity/README.md` — this file
-- `softsolutionsaihighfidelity/project/` — the `SoftSolutionsAIHighfidelity` project files (HTML prototypes, assets, components)
 # SoftSolutionsAI
+
+Main repository for **SoftSolutionsAI** (`www.softsolutionsai.com`).
+
+## Repository Structure
+
+- **`web/`** — Active **Next.js 16** (React 19, Tailwind CSS v4) web application deployed to Vercel, including the **Client Boards** portal (`/client`, `/client/signup`, `/client/board`, and `/api/*`).
+- **`Client-Boards/`** — PRD, implementation plan, and work tracker for the Trello-style Client Boards feature.
+- **`docs/`** — Design tokens (`DESIGN.md`) and revamp notes.
+- **`_legacy/`** — Archived static HTML site, Claude Design prototype (`project/`), sample pages, Python build/SEO scripts, and older handoff notes (kept for reference).
+
+## Running Locally
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+The app runs at `http://localhost:3000`:
+- Homepage: `http://localhost:3000/`
+- Client Login: `http://localhost:3000/client`
+- Client Sign Up: `http://localhost:3000/client/signup`
+- Client Board: `http://localhost:3000/client/board`
+
+### Client Boards Storage
+- **Local dev (default):** Stores `users.json` and `boards/<boardId>.json` in `web/.local-data/` (gitignored). Sign up at `/client/signup` to create a local test board.
+- **Production (GitHub private repo):** Set `GITHUB_TOKEN`, `GITHUB_DATA_REPO`, `GITHUB_DATA_BRANCH`, and `AUTH_SECRET` in Vercel (or `web/.env.local`) to persist all boards and users as commits in your private data repository.

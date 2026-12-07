@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { useLenis } from "lenis/react";
 import { Pill } from "@/components/ui/pill";
@@ -11,10 +11,36 @@ import { cn } from "@/lib/utils";
 /** Fixed top bar. Phone: wordmark + "Menu" opening a native modal <dialog> (focus trap, Esc, focus return for free). */
 export function SiteHeader() {
   const pathname = usePathname();
+  const router = useRouter();
   const lenis = useLenis();
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+  const [loggedIn, setLoggedIn] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/login", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active) setLoggedIn(Boolean(data?.authenticated));
+      })
+      .catch(() => {
+        if (active) setLoggedIn(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  const isBoardPage = pathname.startsWith("/client/board");
+
+  async function handleLogout() {
+    setOpen(false);
+    await fetch("/api/login", { method: "DELETE", credentials: "same-origin" });
+    setLoggedIn(false);
+    router.push("/client");
+  }
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -80,28 +106,54 @@ export function SiteHeader() {
       <div className="shell relative grid h-full grid-cols-[1fr_auto] items-center gap-6 lg:grid-cols-[1fr_auto_1fr]">
         <div>{wordmark}</div>
 
-        <nav aria-label="Main" className="hidden lg:block">
-          <ul className="flex items-center gap-1">
-            {SITE.nav.map((l) => (
-              <li key={l.href}>
-                <Link
-                  href={l.href}
-                  onClick={(e) => onNav(e, l.href)}
-                  aria-current={pathname === l.href ? "page" : undefined}
-                  className="inline-flex min-h-11 items-center rounded-full px-3.5 text-sm text-graphite transition-colors hover:text-ink aria-[current=page]:text-ink"
-                >
-                  {l.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
+        {!isBoardPage ? (
+          <nav aria-label="Main" className="hidden lg:block">
+            <ul className="flex items-center gap-1">
+              {SITE.nav.map((l) => (
+                <li key={l.href}>
+                  <Link
+                    href={l.href}
+                    onClick={(e) => onNav(e, l.href)}
+                    aria-current={pathname === l.href ? "page" : undefined}
+                    className="inline-flex min-h-11 items-center rounded-full px-3.5 text-sm text-graphite transition-colors hover:text-ink aria-[current=page]:text-ink"
+                  >
+                    {l.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        ) : (
+          <div className="hidden lg:block" />
+        )}
 
         <div className="flex items-center justify-end gap-2">
-          <Pill href="/samples" variant="ghost" size="sm" className="hidden lg:inline-flex">
-            Samples
-          </Pill>
-          <Pill href={SITE.whatsapp} size="sm" className="hidden md:inline-flex">
+          {!loggedIn ? (
+            <>
+              <Pill href="/samples" variant="ghost" size="sm" className="hidden lg:inline-flex">
+                Samples
+              </Pill>
+              <Pill href="/client" variant="ghost" size="sm" className="hidden md:inline-flex whitespace-nowrap">
+                Login
+              </Pill>
+            </>
+          ) : (
+            <>
+              {!isBoardPage && (
+                <Pill href="/client/board" variant="ghost" size="sm" className="hidden md:inline-flex whitespace-nowrap">
+                  Board
+                </Pill>
+              )}
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="hidden h-9 cursor-pointer items-center rounded-full border border-hair px-4 text-xs font-medium text-ink transition-colors hover:bg-stone md:inline-flex"
+              >
+                Log out
+              </button>
+            </>
+          )}
+          <Pill href={SITE.whatsapp} size="sm" className="hidden md:inline-flex whitespace-nowrap">
             Start on WhatsApp
           </Pill>
           <button
@@ -160,6 +212,26 @@ export function SiteHeader() {
           </nav>
 
           <div className="shell flex shrink-0 flex-col gap-3 pt-6 pb-[max(24px,env(safe-area-inset-bottom))]">
+            {!loggedIn ? (
+              <Pill href="/client" variant="ghost" onClick={() => setOpen(false)} className="justify-center">
+                Client Login
+              </Pill>
+            ) : (
+              <>
+                {!isBoardPage && (
+                  <Pill href="/client/board" variant="ghost" onClick={() => setOpen(false)} className="justify-center">
+                    My Board
+                  </Pill>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-full border border-hair text-sm font-medium text-ink transition-colors hover:bg-stone"
+                >
+                  Log out
+                </button>
+              </>
+            )}
             <Pill href={SITE.whatsapp} arrow className="justify-center">
               Start on WhatsApp
             </Pill>
