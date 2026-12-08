@@ -1,8 +1,9 @@
-import fs from "fs";
-import path from "path";
+import { Collection, Db } from "mongodb";
+import { getDb } from "@/lib/mongodb";
 
-export const LISTS = ["To do", "In progress", "In review", "Done"] as const;
-export type BoardList = (typeof LISTS)[number];
+export const DEFAULT_LISTS = ["To do", "In progress", "In review", "Done"] as const;
+export const LISTS = DEFAULT_LISTS;
+export type BoardList = string;
 
 export interface CardComment {
   id: string;
@@ -23,6 +24,23 @@ export interface CardHistory {
   timestamp: string;
 }
 
+export interface CardWorklog {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorRole: "admin" | "client";
+  timeSpentMinutes: number;
+  workDate: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface CardAssignee {
+  userId: string;
+  name: string;
+  role: "admin" | "client";
+}
+
 export interface BoardCard {
   id: string;
   list: BoardList;
@@ -30,19 +48,27 @@ export interface BoardCard {
   title: string;
   description: string;
   dueDate: string | null;
+  dueLabel?: string | null;
+  priority?: "Low" | "Medium" | "High" | "Urgent";
+  labels?: string[];
+  assignee?: CardAssignee | null;
+  clientEditable?: boolean;
   archived: boolean;
   createdBy: string;
+  createdByRole?: "admin" | "client";
   createdAt: string;
   updatedAt: string;
   comments: CardComment[];
   history: CardHistory[];
+  worklogs?: CardWorklog[];
 }
 
 export interface BoardData {
   boardId: string;
   clientName: string;
   updatedAt: string;
-  lists: readonly string[];
+  version?: number;
+  lists: string[];
   cards: BoardCard[];
 }
 
@@ -58,142 +84,167 @@ export interface StoredUser {
   createdAt: string;
 }
 
-const LOCAL_DATA_DIR = path.join(process.cwd(), ".local-data");
-
-function useGitHubStorage(): boolean {
-  return Boolean(process.env.GITHUB_TOKEN && process.env.GITHUB_DATA_REPO);
+export interface AssignableUser {
+  id: string;
+  name: string;
+  email: string;
+  role: "admin" | "client";
+  boardId: string | null;
 }
 
-function getGitHubConfig() {
+let indexesPromise: Promise<void> | null = null;
+
+async function ensureIndexes(db: Db): Promise<void> {
+  if (!indexesPromise) {
+    indexesPromise = (async () => {
+      await db.collection<StoredUser>("users").createIndex({ email: 1 }, { unique: true });
+      await db.collection<BoardData>("boards").createIndex({ boardId: 1 }, { unique: true });
+    })().catch((err) => {
+      indexesPromise = null;
+      throw err;
+    });
+  }
+  await indexesPromise;
+}
+
+async function getCollections(): Promise<{
+  users: Collection<StoredUser>;
+  boards: Collection<BoardData>;
+}> {
+  const db = await getDb();
+  await ensureIndexes(db);
   return {
-    token: process.env.GITHUB_TOKEN!,
-    repo: process.env.GITHUB_DATA_REPO!,
-    branch: process.env.GITHUB_DATA_BRANCH || "main",
+    users: db.collection<StoredUser>("users"),
+    boards: db.collection<BoardData>("boards"),
   };
 }
 
-async function githubRequest(endpoint: string, options: RequestInit = {}) {
-  const { token } = getGitHubConfig();
-  return fetch(`https://api.github.com${endpoint}`, {
-    ...options,
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
+export async function findUserByEmail(email: string): Promise<StoredUser | null> {
+  const { users } = await getCollections();
+  return users.findOne({ email: email.trim().toLowerCase() }, { projection: { _id: 0 } });
+}
+
+export async function createUser(user: StoredUser): Promise<void> {
+  const { users } = await getCollections();
+  try {
+    await users.insertOne({ ...user, email: user.email.trim().toLowerCase() });
+  } catch (err: unknown) {
+    const code = (err as { code?: number })?.code;
+    if (code === 11000) {
+      const dup = new Error("An account with this email already exists") as Error & { status?: number };
+      dup.status = 409;
+      throw dup;
+    }
+    throw err;
+  }
+}
+
+export async function listAssignableUsers(boardId?: string | null): Promise<AssignableUser[]> {
+  const { users } = await getCollections();
+  const filter = boardId
+    ? {
+        active: { $ne: false },
+        $or: [{ role: "admin" as const }, { role: "client" as const, boardId }],
+      }
+    : { active: { $ne: false } };
+
+  const docs = await users
+    .find(filter, { projection: { _id: 0, id: 1, name: 1, email: 1, role: 1, boardId: 1 } })
+    .sort({ role: 1, name: 1 })
+    .toArray();
+
+  return docs.map((u) => ({
+    id: u.id,
+    name: u.name,
+    email: u.email,
+    role: u.role,
+    boardId: u.boardId,
+  }));
+}
+
+export async function listClientBoards(): Promise<{ boardId: string; clientName: string }[]> {
+  const { boards, users } = await getCollections();
+  const boardDocs = await boards
+    .find({}, { projection: { _id: 0, boardId: 1, clientName: 1 } })
+    .sort({ clientName: 1 })
+    .toArray();
+
+  if (boardDocs.length > 0) {
+    return boardDocs.map((b) => ({ boardId: b.boardId, clientName: b.clientName }));
+  }
+
+  const clientUsers = await users
+    .find({ role: "client", boardId: { $ne: null } }, { projection: { _id: 0, boardId: 1, name: 1 } })
+    .toArray();
+
+  const seen = new Set<string>();
+  const result: { boardId: string; clientName: string }[] = [];
+  for (const u of clientUsers) {
+    if (u.boardId && !seen.has(u.boardId)) {
+      seen.add(u.boardId);
+      result.push({ boardId: u.boardId, clientName: u.name });
+    }
+  }
+  return result;
+}
+
+export async function listAllBoards(): Promise<BoardData[]> {
+  const { boards } = await getCollections();
+  return boards.find({}, { projection: { _id: 0 } }).sort({ updatedAt: -1 }).toArray();
+}
+
+export async function isBoardIdTaken(boardId: string): Promise<boolean> {
+  const { boards } = await getCollections();
+  const existing = await boards.findOne({ boardId }, { projection: { _id: 1 } });
+  return Boolean(existing);
+}
+
+export async function getBoard(boardId: string): Promise<BoardData | null> {
+  const { boards } = await getCollections();
+  return boards.findOne({ boardId }, { projection: { _id: 0 } });
+}
+
+export async function createBoard(board: BoardData): Promise<void> {
+  const { boards } = await getCollections();
+  await boards.insertOne({
+    ...board,
+    version: board.version ?? 1,
   });
 }
 
-function ensureLocalDataDirs() {
-  if (!fs.existsSync(LOCAL_DATA_DIR)) {
-    fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true });
-  }
-  const boardsDir = path.join(LOCAL_DATA_DIR, "boards");
-  if (!fs.existsSync(boardsDir)) {
-    fs.mkdirSync(boardsDir, { recursive: true });
-  }
-  const usersPath = path.join(LOCAL_DATA_DIR, "users.json");
-  if (!fs.existsSync(usersPath)) {
-    fs.writeFileSync(usersPath, JSON.stringify({ users: [] }, null, 2), "utf8");
-  }
-}
-
-export async function readJson<T = unknown>(relPath: string): Promise<{ data: T | null; sha: string | null }> {
-  if (!useGitHubStorage()) {
-    ensureLocalDataDirs();
-    const fullPath = path.join(LOCAL_DATA_DIR, relPath);
-    if (!fs.existsSync(fullPath)) {
-      return { data: null, sha: null };
-    }
-    const raw = fs.readFileSync(fullPath, "utf8");
-    return { data: JSON.parse(raw) as T, sha: "local" };
-  }
-
-  const { repo, branch } = getGitHubConfig();
-  const res = await githubRequest(
-    `/repos/${repo}/contents/${encodeURIComponent(relPath).replace(/%2F/g, "/")}?ref=${encodeURIComponent(branch)}`
-  );
-  if (res.status === 404) {
-    return { data: null, sha: null };
-  }
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`GitHub read failed (${res.status}): ${text}`);
-  }
-  const json = (await res.json()) as { content: string; sha: string };
-  const decoded = Buffer.from(json.content, "base64").toString("utf8");
-  return { data: JSON.parse(decoded) as T, sha: json.sha };
-}
-
-export async function writeJson<T = unknown>(
-  relPath: string,
-  data: T,
-  sha: string | null,
-  commitMessage: string
-) {
-  if (!useGitHubStorage()) {
-    ensureLocalDataDirs();
-    const fullPath = path.join(LOCAL_DATA_DIR, relPath);
-    const dir = path.dirname(fullPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.writeFileSync(fullPath, JSON.stringify(data, null, 2), "utf8");
-    return { ok: true };
-  }
-
-  const { repo, branch } = getGitHubConfig();
-  const content = Buffer.from(JSON.stringify(data, null, 2), "utf8").toString("base64");
-  const body: Record<string, string> = {
-    message: commitMessage,
-    content,
-    branch,
-  };
-  if (sha) {
-    body.sha = sha;
-  }
-
-  const res = await githubRequest(
-    `/repos/${repo}/contents/${encodeURIComponent(relPath).replace(/%2F/g, "/")}`,
-    {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }
-  );
-
-  if (res.status === 409) {
-    const err = new Error("Conflict") as Error & { status?: number };
-    err.status = 409;
-    throw err;
-  }
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`GitHub write failed (${res.status}): ${text}`);
-  }
-  return res.json();
-}
-
-export async function updateJsonWithRetry<T = unknown>(
-  relPath: string,
-  mutator: (current: T | null) => T | Promise<T>,
-  commitMessage: string
-): Promise<T> {
+export async function updateBoardWithRetry(
+  boardId: string,
+  mutator: (current: BoardData | null) => BoardData | Promise<BoardData>
+): Promise<BoardData> {
+  const { boards } = await getCollections();
   const maxAttempts = 3;
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const { data, sha } = await readJson<T>(relPath);
-    const updated = await mutator(data);
-    try {
-      await writeJson(relPath, updated, sha, commitMessage);
+    const current = await boards.findOne({ boardId }, { projection: { _id: 0 } });
+    const currentVersion = current?.version ?? 0;
+    const updated = await mutator(current);
+
+    if (!current) {
       return updated;
-    } catch (err: unknown) {
-      const status = (err as { status?: number })?.status;
-      if (status === 409 && attempt < maxAttempts) {
-        continue;
-      }
-      throw err;
+    }
+
+    const nextDoc: BoardData = {
+      ...updated,
+      version: currentVersion + 1,
+    };
+
+    const filter =
+      current.version === undefined
+        ? { boardId, version: { $exists: false } }
+        : { boardId, version: currentVersion };
+
+    const result = await boards.replaceOne(filter, nextDoc);
+    if (result.matchedCount === 1) {
+      return nextDoc;
     }
   }
-  throw new Error("Max retries exceeded");
+
+  const conflictErr = new Error("Concurrent update conflict, please retry") as Error & { status?: number };
+  conflictErr.status = 409;
+  throw conflictErr;
 }

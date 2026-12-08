@@ -19,10 +19,12 @@ export default function ClientSignupPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.authenticated) {
-          router.replace("/client/board");
+          router.replace(data.user?.role === "admin" ? "/client/admin" : "/client/board");
+        } else {
+          setLoading(false);
         }
       })
-      .catch(() => {});
+      .catch(() => setLoading(false));
   }, [router]);
 
   async function handleSubmit(e: FormEvent) {
@@ -61,6 +63,7 @@ export default function ClientSignupPage() {
         setLoading(false);
         return;
       }
+      setLoading(false);
       router.push("/client/board");
     } catch {
       setError("Network error. Please try again.");

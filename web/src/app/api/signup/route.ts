@@ -10,9 +10,10 @@ import {
   BoardData,
   LISTS,
   StoredUser,
-  readJson,
-  updateJsonWithRetry,
-  writeJson,
+  createBoard,
+  createUser,
+  findUserByEmail,
+  isBoardIdTaken,
 } from "@/lib/client-storage";
 
 function slugifyBoardId(text: string): string {
@@ -48,15 +49,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Password must be at least 6 characters" }, { status: 400 });
     }
 
-    const { data: existingDoc } = await readJson<{ users: StoredUser[] }>("users.json");
-    const existingUsers = existingDoc?.users || [];
-    if (existingUsers.some((u) => u.email.toLowerCase() === email)) {
+    const existingUser = await findUserByEmail(email);
+    if (existingUser) {
       return NextResponse.json({ error: "An account with this email already exists" }, { status: 409 });
     }
 
     let boardId = slugifyBoardId(company);
-    const takenBoardIds = new Set(existingUsers.map((u) => u.boardId).filter(Boolean));
-    if (takenBoardIds.has(boardId)) {
+    if (await isBoardIdTaken(boardId)) {
       boardId = `${boardId}-${crypto.randomBytes(2).toString("hex")}`;
     }
 
@@ -74,19 +73,7 @@ export async function POST(request: Request) {
       createdAt: now,
     };
 
-    await updateJsonWithRetry<{ users: StoredUser[] }>(
-      "users.json",
-      (doc) => {
-        const current = doc && Array.isArray(doc.users) ? doc : { users: [] };
-        if (current.users.some((u) => u.email.toLowerCase() === email)) {
-          const err = new Error("Duplicate email") as Error & { status?: number };
-          err.status = 409;
-          throw err;
-        }
-        return { users: [...current.users, newUser] };
-      },
-      `feat(auth): register client ${email}`
-    );
+    await createUser(newUser);
 
     const initialBoard: BoardData = {
       boardId,
@@ -122,12 +109,7 @@ export async function POST(request: Request) {
       ],
     };
 
-    await writeJson(
-      `boards/${boardId}.json`,
-      initialBoard,
-      null,
-      `feat(${boardId}): initialize client board for ${company || name}`
-    );
+    await createBoard(initialBoard);
 
     const token = signSession(newUser);
     const res = NextResponse.json(

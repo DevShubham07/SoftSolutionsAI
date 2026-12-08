@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { ClientShell } from "@/components/client/client-shell";
 
 export const metadata: Metadata = {
   title: "Client Portal",
@@ -7,5 +8,5 @@ export const metadata: Metadata = {
 };
 
 export default function ClientLayout({ children }: { children: ReactNode }) {
-  return <div className="min-h-[calc(100vh-140px)] bg-paper pt-20 text-ink md:pt-14">{children}</div>;
+  return <ClientShell>{children}</ClientShell>;
 }

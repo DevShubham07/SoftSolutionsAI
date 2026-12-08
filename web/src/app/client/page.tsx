@@ -16,10 +16,12 @@ export default function ClientLoginPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.authenticated) {
-          router.replace("/client/board");
+          router.replace(data.user?.role === "admin" ? "/client/admin" : "/client/board");
+        } else {
+          setLoading(false);
         }
       })
-      .catch(() => {});
+      .catch(() => setLoading(false));
   }, [router]);
 
   async function handleSubmit(e: FormEvent) {
@@ -39,13 +41,17 @@ export default function ClientLoginPage() {
         credentials: "same-origin",
         body: JSON.stringify({ email: email.trim(), password }),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as {
+        error?: string;
+        user?: { role?: string };
+      };
       if (!res.ok) {
         setError(data.error || "Sign in failed. Please check your credentials.");
         setLoading(false);
         return;
       }
-      router.push("/client/board");
+      setLoading(false);
+      router.push(data.user?.role === "admin" ? "/client/admin" : "/client/board");
     } catch {
       setError("Network error. Please try again.");
       setLoading(false);

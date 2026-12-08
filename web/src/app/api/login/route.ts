@@ -6,7 +6,7 @@ import {
   signSession,
   verifyPassword,
 } from "@/lib/client-auth";
-import { StoredUser, readJson } from "@/lib/client-storage";
+import { findUserByEmail } from "@/lib/client-storage";
 
 export async function GET() {
   const session = await getSessionFromCookies();
@@ -47,11 +47,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Email and password are required" }, { status: 400 });
     }
 
-    const { data: usersDoc } = await readJson<{ users: StoredUser[] }>("users.json");
-    const users = usersDoc?.users || [];
-    const user = users.find((u) => u.email.toLowerCase() === email && u.active !== false);
+    const user = await findUserByEmail(email);
 
-    if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
+    if (!user || user.active === false || !verifyPassword(password, user.salt, user.passwordHash)) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
     }
 
