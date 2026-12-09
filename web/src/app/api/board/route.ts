@@ -3,7 +3,9 @@ import { NextResponse } from "next/server";
 import { getSessionFromCookies } from "@/lib/client-auth";
 import {
   DEFAULT_LISTS,
+  createBoard,
   getBoard,
+  isBoardIdTaken,
   listAssignableUsers,
   listClientBoards,
   updateBoardWithRetry,
@@ -67,6 +69,53 @@ export async function GET(request: Request) {
     });
   } catch (err) {
     console.error("Board fetch error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  const session = await getSessionFromCookies();
+  if (!session) {
+    return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+  }
+  if (session.role !== "admin") {
+    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+  }
+
+  try {
+    const body = (await request.json()) as { clientName?: string };
+    const clientName = String(body.clientName || "").trim();
+    if (!clientName || clientName.length > 60) {
+      return NextResponse.json(
+        { error: "Board / client name must be 1-60 characters" },
+        { status: 400 }
+      );
+    }
+
+    let boardId =
+      clientName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 32) || `board-${crypto.randomBytes(3).toString("hex")}`;
+
+    if (await isBoardIdTaken(boardId)) {
+      boardId = `${boardId}-${crypto.randomBytes(2).toString("hex")}`;
+    }
+
+    const now = new Date().toISOString();
+    const newBoard = {
+      boardId,
+      clientName,
+      updatedAt: now,
+      lists: [...DEFAULT_LISTS],
+      cards: [],
+    };
+    await createBoard(newBoard);
+
+    return NextResponse.json({ board: newBoard }, { status: 201 });
+  } catch (err) {
+    console.error("Create board error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
@@ -157,22 +206,22 @@ export async function PATCH(request: Request) {
         const nextCards = board.cards.map((c) =>
           c.list === oldName
             ? {
-                ...c,
-                list: newName,
-                updatedAt: now,
-                history: [
-                  ...(c.history || []),
-                  {
-                    id: makeHistId(),
-                    actorId: session.userId,
-                    actorName: session.name,
-                    actorRole: session.role,
-                    action: "moved",
-                    details: `List renamed from "${oldName}" to "${newName}"`,
-                    timestamp: now,
-                  },
-                ],
-              }
+              ...c,
+              list: newName,
+              updatedAt: now,
+              history: [
+                ...(c.history || []),
+                {
+                  id: makeHistId(),
+                  actorId: session.userId,
+                  actorName: session.name,
+                  actorRole: session.role,
+                  action: "moved",
+                  details: `List renamed from "${oldName}" to "${newName}"`,
+                  timestamp: now,
+                },
+              ],
+            }
             : c
         );
         return {
@@ -215,23 +264,23 @@ export async function PATCH(request: Request) {
         const nextCards = board.cards.map((c) =>
           c.list === name
             ? {
-                ...c,
-                list: fallbackList,
-                position: c.archived ? c.position : fallbackPos++,
-                updatedAt: now,
-                history: [
-                  ...(c.history || []),
-                  {
-                    id: makeHistId(),
-                    actorId: session.userId,
-                    actorName: session.name,
-                    actorRole: session.role,
-                    action: "moved",
-                    details: `Moved from deleted list "${name}" to "${fallbackList}"`,
-                    timestamp: now,
-                  },
-                ],
-              }
+              ...c,
+              list: fallbackList,
+              position: c.archived ? c.position : fallbackPos++,
+              updatedAt: now,
+              history: [
+                ...(c.history || []),
+                {
+                  id: makeHistId(),
+                  actorId: session.userId,
+                  actorName: session.name,
+                  actorRole: session.role,
+                  action: "moved",
+                  details: `Moved from deleted list "${name}" to "${fallbackList}"`,
+                  timestamp: now,
+                },
+              ],
+            }
             : c
         );
 

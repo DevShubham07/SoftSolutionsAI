@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { cookies } from "next/headers";
 
 export const COOKIE_NAME = "ss_client_session";
-export const SESSION_TTL_SEC = 12 * 60 * 60; // 12 hours
+export const SESSION_TTL_SEC = 24 * 60 * 60; // 24 hours
 
 export interface SessionUser {
   userId: string;

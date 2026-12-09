@@ -16,6 +16,7 @@ export function SiteHeader() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
+  const [userRole, setUserRole] = useState<"admin" | "client" | null>(null);
 
   const isWorkspace =
     pathname?.startsWith("/client/board") || pathname?.startsWith("/client/admin");
@@ -25,15 +26,23 @@ export function SiteHeader() {
     fetch("/api/login", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active) setLoggedIn(Boolean(data?.authenticated));
+        if (active) {
+          setLoggedIn(Boolean(data?.authenticated));
+          setUserRole(data?.user?.role || null);
+        }
       })
       .catch(() => {
-        if (active) setLoggedIn(false);
+        if (active) {
+          setLoggedIn(false);
+          setUserRole(null);
+        }
       });
     return () => {
       active = false;
     };
   }, [pathname]);
+
+  const dashboardHref = userRole === "admin" ? "/client/admin" : "/client/board";
 
   const isBoardPage = pathname.startsWith("/client/board");
 
@@ -148,8 +157,8 @@ export function SiteHeader() {
           ) : (
             <>
               {!isBoardPage && (
-                <Pill href="/client/board" variant="ghost" size="sm" className="hidden md:inline-flex whitespace-nowrap">
-                  Board
+                <Pill href={dashboardHref} variant="ghost" size="sm" className="hidden md:inline-flex whitespace-nowrap">
+                  Dashboard
                 </Pill>
               )}
               <button
@@ -225,8 +234,8 @@ export function SiteHeader() {
             ) : (
               <>
                 {!isBoardPage && (
-                  <Pill href="/client/board" variant="ghost" onClick={() => setOpen(false)} className="justify-center">
-                    My Board
+                  <Pill href={dashboardHref} variant="ghost" onClick={() => setOpen(false)} className="justify-center">
+                    Dashboard
                   </Pill>
                 )}
                 <button

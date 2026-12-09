@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
+import { Inter } from "next/font/google";
 import type { ReactNode } from "react";
 import { ClientShell } from "@/components/client/client-shell";
+
+// The workspace (board/admin) uses Inter: a neutral, highly legible UI face for dense task screens.
+const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
 
 export const metadata: Metadata = {
   title: "Client Portal",
@@ -8,5 +12,9 @@ export const metadata: Metadata = {
 };
 
 export default function ClientLayout({ children }: { children: ReactNode }) {
-  return <ClientShell>{children}</ClientShell>;
+  return (
+    <div className={inter.variable}>
+      <ClientShell>{children}</ClientShell>
+    </div>
+  );
 }

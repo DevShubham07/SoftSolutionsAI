@@ -1,9 +1,69 @@
 "use client";
 
+import {
+  Activity,
+  AlarmClock,
+  Archive,
+  ArrowRight,
+  ChartColumn,
+  CheckCircle2,
+  Clock,
+  GripVertical,
+  History,
+  Inbox,
+  Layers,
+  LayoutDashboard,
+  ListTodo,
+  LogOut,
+  MessageSquare,
+  Plus,
+  Search,
+  Shield,
+  SquareKanban,
+  Trash2,
+  TrendingUp,
+  UserX,
+  User as UserIcon,
+  X,
+} from "lucide-react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { DragEvent, FormEvent, useCallback, useEffect, useState } from "react";
+import {
+  DragEvent,
+  FormEvent,
+  ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { CardDetailModal, CardDetailPanel } from "@/components/client/card-detail-modal";
+import {
+  Avatar,
+  BoardCardTile,
+  BoardSkeleton,
+  BrandMark,
+  DueChip,
+  EmptyState,
+  Field,
+  IconBadge,
+  MiniStat,
+  PRIORITY,
+  Panel,
+  PriorityIcon,
+  ProgressRing,
+  SPRING,
+  SidebarHeading,
+  StatCard,
+  UI,
+  avatarColor,
+  formatMinutes,
+  initials,
+  listTheme,
+} from "@/components/client/board-ui";
+import { NotificationsMenu } from "@/components/client/notifications-menu";
+import { AdminNav, boardHref } from "@/components/client/admin-nav";
 import type { AssignableUser, BoardCard } from "@/lib/client-storage";
 
 const DEFAULT_LISTS = ["To do", "In progress", "In review", "Done"] as const;
@@ -27,16 +87,16 @@ interface BoardResponse {
   };
 }
 
-type BoardView = "kanban" | "issues" | "summary";
+type BoardView = "dashboard" | "kanban" | "issues" | "summary";
+
+function getGreeting(): string {
+  const hr = new Date().getHours();
+  if (hr < 12) return "Good morning";
+  if (hr < 17) return "Good afternoon";
+  return "Good evening";
+}
 type QuickFilter = "all" | "mine" | "unassigned" | "overdue";
 type ActivityTab = "all" | "comments" | "history" | "worklog";
-
-function formatMinutes(total: number): string {
-  if (!total || total <= 0) return "";
-  const h = Math.floor(total / 60);
-  const m = total % 60;
-  return h > 0 ? `${h}h${m > 0 ? ` ${m}m` : ""}` : `${m}m`;
-}
 
 function formatTime(iso?: string) {
   if (!iso) return "";
@@ -52,6 +112,9 @@ function formatTime(iso?: string) {
   }
 }
 
+const inputClass =
+  "w-full rounded-lg border-2 border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2 text-sm text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:bg-[#F4F4F5] focus:border-[#388BFF] focus:bg-white";
+
 export default function ClientBoardPage() {
   const router = useRouter();
   const [data, setData] = useState<BoardResponse | null>(null);
@@ -59,11 +122,14 @@ export default function ClientBoardPage() {
   const [errorMsg, setErrorMsg] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const [view, setView] = useState<BoardView>("kanban");
+  const [view, setView] = useState<BoardView>("dashboard");
+  const [nowDate, setNowDate] = useState<Date | null>(null);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [mobileList, setMobileList] = useState<string>("To do");
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const [boardActivityTab, setBoardActivityTab] = useState<ActivityTab>("all");
   const [boardActivityNewest, setBoardActivityNewest] = useState(true);
@@ -91,6 +157,7 @@ export default function ClientBoardPage() {
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [dragSourceList, setDragSourceList] = useState<string | null>(null);
   const [dropTargetList, setDropTargetList] = useState<string | null>(null);
+  const [dragOverCardId, setDragOverCardId] = useState<string | null>(null);
 
   const loadBoard = useCallback(
     async (boardId?: string) => {
@@ -128,6 +195,9 @@ export default function ClientBoardPage() {
     const initialCard = params.get("cardId");
     const initialComment = params.get("commentId");
     void (async () => {
+      if (initialBoard) {
+        setView("kanban");
+      }
       await loadBoard(initialBoard);
       if (initialCard) {
         setSelectedCardId(initialCard);
@@ -138,6 +208,16 @@ export default function ClientBoardPage() {
       }
     })();
   }, [loadBoard]);
+
+  useEffect(() => {
+    const update = () => setNowDate(new Date());
+    const init = window.setTimeout(update, 0);
+    const t = window.setInterval(update, 1000);
+    return () => {
+      window.clearTimeout(init);
+      window.clearInterval(t);
+    };
+  }, []);
 
   useEffect(() => {
     const checkSession = async () => {
@@ -161,6 +241,34 @@ export default function ClientBoardPage() {
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [router]);
+
+  // Keyboard shortcuts: "/" focuses search, "c" opens Create, Esc closes Create.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (e.key === "Escape") {
+        setShowCreateModal(false);
+        return;
+      }
+      if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        setShowCreateModal(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   async function mutateCard(payload: Record<string, unknown>) {
     if (!data) return;
@@ -274,15 +382,57 @@ export default function ClientBoardPage() {
     setDragCardId(null);
     setDragSourceList(null);
     setDropTargetList(null);
+    setDragOverCardId(null);
+  }
+
+  function optimisticMoveCard(cardId: string, targetList: string, targetPosition?: number) {
+    setData((prev) => {
+      if (!prev) return prev;
+      const cards = [...prev.board.cards];
+      const moving = cards.find((c) => c.id === cardId);
+      if (!moving) return prev;
+      const without = cards.filter((c) => c.id !== cardId);
+      const targetItems = without
+        .filter((c) => c.list === targetList && !c.archived)
+        .sort((a, b) => a.position - b.position);
+      const insertAt =
+        targetPosition !== undefined
+          ? Math.max(0, Math.min(targetPosition, targetItems.length))
+          : targetItems.length;
+      const updated = { ...moving, list: targetList };
+      targetItems.splice(insertAt, 0, updated);
+      const posMap = new Map<string, number>();
+      targetItems.forEach((c, i) => posMap.set(c.id, i));
+      const nextCards = [
+        ...without.map((c) => (posMap.has(c.id) ? { ...c, position: posMap.get(c.id)! } : c)),
+        { ...updated, position: posMap.get(cardId) ?? insertAt },
+      ];
+      return { ...prev, board: { ...prev.board, cards: nextCards } };
+    });
+  }
+
+  function optimisticBulkMove(sourceList: string, targetList: string) {
+    setData((prev) => {
+      if (!prev) return prev;
+      let pos = prev.board.cards.filter((c) => c.list === targetList && !c.archived).length;
+      const nextCards = prev.board.cards.map((c) =>
+        c.list === sourceList && !c.archived && (prev.user.role === "admin" || c.clientEditable !== false)
+          ? { ...c, list: targetList, position: pos++ }
+          : c
+      );
+      return { ...prev, board: { ...prev.board, cards: nextCards } };
+    });
   }
 
   async function handleColumnDrop(e: DragEvent, targetList: string) {
     e.preventDefault();
     setDropTargetList(null);
+    setDragOverCardId(null);
 
     if (dragCardId) {
       const cardId = dragCardId;
       setDragCardId(null);
+      optimisticMoveCard(cardId, targetList);
       await mutateCard({ action: "move", cardId, list: targetList });
       return;
     }
@@ -290,6 +440,7 @@ export default function ClientBoardPage() {
     if (dragSourceList && dragSourceList !== targetList) {
       const sourceList = dragSourceList;
       setDragSourceList(null);
+      optimisticBulkMove(sourceList, targetList);
       await mutateCard({ action: "bulk_move", sourceList, targetList });
     }
   }
@@ -298,9 +449,11 @@ export default function ClientBoardPage() {
     e.preventDefault();
     e.stopPropagation();
     setDropTargetList(null);
+    setDragOverCardId(null);
     if (!dragCardId) return;
     const cardId = dragCardId;
     setDragCardId(null);
+    optimisticMoveCard(cardId, targetList, targetPosition);
     await mutateCard({ action: "move", cardId, list: targetList, position: targetPosition });
   }
 
@@ -309,22 +462,27 @@ export default function ClientBoardPage() {
     router.replace("/client");
   }
 
+  function openCreate(listName?: string) {
+    setCreateList(listName || data?.board.lists[0] || "To do");
+    setShowCreateModal(true);
+  }
+
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-white">
-        <p className="text-sm text-[#42526E]">Loading workspace...</p>
-      </div>
-    );
+    return <BoardSkeleton />;
   }
 
   if (!data) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-white p-6">
-        <p className="text-sm text-[#42526E]">Could not load board. Please sign in again.</p>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#FAFAFA] p-6 text-center">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FFECEB] text-[#C9372C]">
+          <Inbox size={28} />
+        </div>
+        <p className="mt-4 text-base font-semibold text-[#09090B]">We couldn&apos;t load your board</p>
+        <p className="mt-1 text-sm text-[#71717A]">Your session may have expired. Please sign in again.</p>
         <button
           type="button"
           onClick={() => router.replace("/client")}
-          className="mt-4 cursor-pointer rounded-[3px] bg-[#0052CC] px-4 py-2 text-xs font-medium text-white"
+          className="mt-5 cursor-pointer rounded-lg bg-[#18181B] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27272A]"
         >
           Back to sign in
         </button>
@@ -334,6 +492,15 @@ export default function ClientBoardPage() {
 
   const { user, board, availableBoards, assignableUsers } = data;
   const isAdmin = user.role === "admin";
+
+  // Admins move between client boards in place; the URL follows so the board can be linked to.
+  const switchBoard = (boardId: string) => {
+    if (boardId === board.boardId) return;
+    setActiveIssueId(null);
+    setSelectedCardId(null);
+    window.history.replaceState(null, "", boardHref(boardId));
+    void loadBoard(boardId);
+  };
   const lists = board.lists.length ? board.lists : [...DEFAULT_LISTS];
   const today = new Date().toISOString().slice(0, 10);
   const doneList = lists.find((l) => l.toLowerCase() === "done") || "Done";
@@ -347,13 +514,24 @@ export default function ClientBoardPage() {
   const cardKeyMap = new Map<string, string>();
   board.cards.forEach((c, idx) => cardKeyMap.set(c.id, `${keyPrefix}-${idx + 1}`));
 
+  const activeCards = board.cards.filter((c) => !c.archived);
+  const isOverdue = (c: BoardCard) => Boolean(c.dueDate && c.dueDate < today && c.list !== doneList);
+  const filterCounts: Record<QuickFilter, number> = {
+    all: activeCards.length,
+    mine: activeCards.filter((c) => c.assignee?.userId === user.id).length,
+    unassigned: activeCards.filter((c) => !c.assignee).length,
+    overdue: activeCards.filter(isOverdue).length,
+  };
+
   const q = search.trim().toLowerCase();
   const visibleCards = board.cards.filter((c) => {
     if (!showArchived && c.archived) return false;
     if (quickFilter === "mine" && c.assignee?.userId !== user.id) return false;
     if (quickFilter === "unassigned" && c.assignee) return false;
-    if (quickFilter === "overdue" && !(c.dueDate && c.dueDate < today && c.list !== doneList)) {
-      return false;
+    if (quickFilter === "overdue" && !isOverdue(c)) return false;
+    if (assigneeFilter.length > 0) {
+      const id = c.assignee?.userId || "__none__";
+      if (!assigneeFilter.includes(id)) return false;
     }
     if (q) {
       const key = cardKeyMap.get(c.id) || "";
@@ -363,19 +541,16 @@ export default function ClientBoardPage() {
     return true;
   });
 
+  const filtersActive = quickFilter !== "all" || assigneeFilter.length > 0 || q.length > 0;
   const archivedCount = board.cards.filter((c) => c.archived).length;
   const activeMobileList = lists.includes(mobileList) ? mobileList : lists[0];
   const selectedCard = board.cards.find((c) => c.id === selectedCardId) || null;
   const activeIssue =
     visibleCards.find((c) => c.id === activeIssueId) || visibleCards[0] || null;
 
-  const totalWorkMinutes = board.cards
-    .filter((c) => !c.archived)
-    .reduce(
-      (sum, c) =>
-        sum + (c.worklogs || []).reduce((wSum, w) => wSum + (w.timeSpentMinutes || 0), 0),
-      0
-    );
+  const doneCount = activeCards.filter((c) => c.list === doneList).length;
+  const overdueCount = filterCounts.overdue;
+  const completionPct = Math.round((doneCount / (activeCards.length || 1)) * 100);
 
   // Build board-wide Activity feed (All, Comments, History, Work log)
   type BoardActivityItem = {
@@ -388,6 +563,7 @@ export default function ClientBoardPage() {
     actorRole: string;
     text: string;
     timestamp: string;
+    isReply?: boolean;
   };
 
   const allBoardActivity: BoardActivityItem[] = board.cards
@@ -403,6 +579,7 @@ export default function ClientBoardPage() {
         actorRole: cm.authorRole,
         text: cm.body,
         timestamp: cm.createdAt,
+        isReply: Boolean(cm.parentId),
       }));
       const history = (c.history || []).map((h) => ({
         id: h.id,
@@ -447,102 +624,136 @@ export default function ClientBoardPage() {
 
   const totalBoardComments = allBoardActivity.filter((a) => a.kind === "comment").length;
 
+  const viewTitle =
+    view === "dashboard"
+      ? `${getGreeting()}, ${user.name.split(" ")[0]}`
+      : view === "kanban"
+      ? "Board"
+      : view === "issues"
+      ? "Issues"
+      : "Reports";
+
+  const navItems: { id: BoardView; label: string; icon: ReactNode; count?: number }[] = [
+    { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} /> },
+    { id: "kanban", label: "Board", icon: <SquareKanban size={18} />, count: lists.length },
+    { id: "issues", label: "Issues", icon: <ListTodo size={18} />, count: visibleCards.length },
+    { id: "summary", label: "Reports", icon: <ChartColumn size={18} /> },
+  ];
+
+  const filterItems: { id: QuickFilter; label: string; icon: ReactNode; tone?: string }[] = [
+    { id: "all", label: "All issues", icon: <Layers size={17} /> },
+    { id: "mine", label: "Assigned to me", icon: <UserIcon size={17} /> },
+    { id: "unassigned", label: "Unassigned", icon: <UserX size={17} /> },
+    { id: "overdue", label: "Overdue", icon: <AlarmClock size={17} />, tone: "#C9372C" },
+  ];
+
+  function clearFilters() {
+    setQuickFilter("all");
+    setAssigneeFilter([]);
+    setSearch("");
+  }
+
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#172B4D]">
-      {/* TOP JIRA-STYLE APP HEADER (sticky full-width) */}
-      <header className="sticky top-0 z-30 flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#DFE1E6] bg-white px-4">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-[3px] bg-[#0052CC] text-[11px] font-bold text-white">
-              S
-            </span>
-            <span className="text-sm font-semibold tracking-tight text-[#172B4D]">
-              SoftSolutionsAI
-            </span>
-          </div>
+    <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[15px] text-[#09090B]">
+      {/* ============================ TOP BAR ============================ */}
+      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-[#E4E4E7] bg-white/90 px-3 backdrop-blur-md sm:px-5">
+        <BrandMark area={isAdmin ? "Admin console" : "Client portal"} />
 
-          <span className="hidden text-[#DFE1E6] sm:inline">|</span>
+        <div className="mx-auto flex w-full max-w-xl items-center">
+          <label className="group relative flex w-full items-center">
+            <Search
+              size={17}
+              className="pointer-events-none absolute left-3 text-[#71717A] transition group-focus-within:text-[#18181B]"
+            />
+            <input
+              ref={searchRef}
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search issues, keys, people…"
+              aria-label="Search issues"
+              className="h-10 w-full rounded-lg border-2 border-[#E4E4E7] bg-[#FAFAFA] pl-10 pr-10 text-sm text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:bg-[#F4F4F5] focus:border-[#388BFF] focus:bg-white"
+            />
+            <kbd className="pointer-events-none absolute right-3 hidden rounded border border-[#E4E4E7] bg-white px-1.5 text-xs font-semibold text-[#71717A] sm:block">
+              /
+            </kbd>
+          </label>
+        </div>
 
-          <button
+        <div className="flex items-center gap-2">
+          <motion.button
             type="button"
-            onClick={() => {
-              setCreateList(lists[0] || "To do");
-              setShowCreateModal(true);
-            }}
-            className="cursor-pointer rounded-[3px] bg-[#0052CC] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#0747A6]"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.96 }}
+            onClick={() => openCreate(lists[0])}
+            title="Create issue (C)"
+            className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#18181B] px-3.5 text-sm font-semibold text-white shadow-sm shadow-blue-900/20 transition-colors hover:bg-[#27272A]"
           >
-            + Create
-          </button>
+            <Plus size={18} strokeWidth={2.5} />
+            <span className="hidden sm:inline">Create</span>
+          </motion.button>
 
           {isAdmin && (
             <Link
               href="/client/admin"
-              className="hidden rounded-[3px] border border-[#DFE1E6] bg-[#F4F5F7] px-2.5 py-1 text-xs font-medium text-[#172B4D] hover:bg-[#EBECF0] sm:inline-block"
+              className="hidden h-10 items-center gap-1.5 rounded-lg px-3 text-sm font-semibold text-[#52525B] transition hover:bg-[#F4F4F5] md:flex lg:hidden"
             >
-              Admin Panel
+              <Shield size={17} />
+              Admin console
             </Link>
           )}
-        </div>
 
-        <div className="flex items-center gap-2.5">
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search"
-            className="w-36 rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-1 text-xs text-[#172B4D] outline-none focus:border-[#4C9AFF] focus:bg-white sm:w-56"
-          />
+          <NotificationsMenu />
 
-          <div className="hidden items-center gap-1.5 sm:flex">
-            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0052CC] text-[11px] font-semibold text-white">
-              {user.name
-                .split(" ")
-                .map((n) => n[0])
-                .join("")
-                .slice(0, 2)
-                .toUpperCase()}
-            </span>
-            <span className="text-xs font-medium text-[#42526E]">{user.name}</span>
+          <div className="ml-1 hidden items-center gap-2.5 border-l border-[#E4E4E7] pl-3 md:flex">
+            <Avatar name={user.name} size={34} className="ring-2 ring-white shadow-sm" />
+            <div className="leading-tight">
+              <p className="max-w-36 truncate text-sm font-semibold text-[#09090B]">{user.name}</p>
+              <p className="text-xs capitalize text-[#71717A]">{user.role}</p>
+            </div>
           </div>
 
           <button
             type="button"
             onClick={handleLogout}
-            className="cursor-pointer rounded-[3px] border border-[#DFE1E6] px-2.5 py-1 text-xs font-medium text-[#42526E] hover:bg-[#F4F5F7]"
+            title="Sign out"
+            aria-label="Sign out"
+            className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#52525B] transition hover:bg-[#FFECEB] hover:text-[#C9372C]"
           >
-            Sign out
+            <LogOut size={18} />
           </button>
         </div>
       </header>
 
-      {/* BODY: DOCKED LEFT SIDEBAR + MAIN CONTENT */}
+      {/* ========================= SIDEBAR + MAIN ========================= */}
       <div className="flex flex-1 flex-col lg:flex-row">
-        {/* STICKY DOCKED JIRA LEFT SIDEBAR */}
-        <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#DFE1E6] bg-[#F4F5F7] lg:sticky lg:top-12 lg:h-[calc(100vh-3rem)] lg:w-60 lg:border-r lg:border-b-0">
+        <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:border-r lg:border-b-0">
           <div className="overflow-y-auto p-3">
-            {/* Project Header */}
-            <div className="flex items-center gap-2.5 px-2 py-2">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[3px] bg-[#172B4D] text-[11px] font-bold text-white">
-                {keyPrefix.slice(0, 2)}
+            {/* Project */}
+            <div className="flex items-center gap-3 px-1 py-1">
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-sm font-bold text-white"
+                style={{ background: avatarColor(board.clientName) }}
+              >
+                {initials(board.clientName)}
               </div>
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-[#172B4D]">{board.clientName}</p>
-                <p className="text-[11px] text-[#5E6C84]">
-                  {isAdmin ? "Admin Workspace" : "Software project"}
+                <p className="truncate text-[15px] font-semibold text-[#09090B]">{board.clientName}</p>
+                <p className="text-xs text-[#71717A]">
+                  {keyPrefix} · {isAdmin ? "Admin view" : "Software project"}
                 </p>
               </div>
             </div>
 
             {isAdmin && availableBoards.length > 0 && (
-              <div className="mt-2 px-1">
+              <div className="mt-3 lg:hidden">
+                <label className="mb-1 block px-1 text-xs font-semibold text-[#71717A]">
+                  Switch client board
+                </label>
                 <select
-                  aria-label="Switch client board"
                   value={board.boardId}
-                  onChange={(e) => {
-                    setActiveIssueId(null);
-                    loadBoard(e.target.value);
-                  }}
-                  className="w-full rounded-[3px] border border-[#DFE1E6] bg-white px-2 py-1.5 text-xs font-medium text-[#172B4D] outline-none"
+                  onChange={(e) => switchBoard(e.target.value)}
+                  className="w-full cursor-pointer rounded-lg border-2 border-[#E4E4E7] bg-white px-2.5 py-2 text-sm font-medium text-[#09090B] outline-none transition hover:bg-[#FAFAFA] focus:border-[#388BFF]"
                 >
                   {availableBoards.map((b) => (
                     <option key={b.boardId} value={b.boardId}>
@@ -553,148 +764,292 @@ export default function ClientBoardPage() {
               </div>
             )}
 
-            {/* PLANNING */}
-            <p className="mt-5 px-2 text-[10px] font-bold uppercase tracking-wider text-[#5E6C84]">
-              Planning
-            </p>
-            <nav className="mt-1 space-y-0.5">
-              <button
-                type="button"
-                onClick={() => setView("kanban")}
-                className={`flex w-full cursor-pointer items-center justify-between rounded-[3px] px-2.5 py-2 text-left text-xs transition ${
-                  view === "kanban"
-                    ? "bg-[#E9F2FF] font-semibold text-[#0052CC]"
-                    : "text-[#42526E] hover:bg-[#EBECF0]"
-                }`}
-              >
-                <span>Kanban board</span>
-                <span className="text-[11px] opacity-75">{lists.length}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setView("issues")}
-                className={`flex w-full cursor-pointer items-center justify-between rounded-[3px] px-2.5 py-2 text-left text-xs transition ${
-                  view === "issues"
-                    ? "bg-[#E9F2FF] font-semibold text-[#0052CC]"
-                    : "text-[#42526E] hover:bg-[#EBECF0]"
-                }`}
-              >
-                <span>Issues</span>
-                <span className="text-[11px] opacity-75">{visibleCards.length}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setView("summary")}
-                className={`flex w-full cursor-pointer items-center justify-between rounded-[3px] px-2.5 py-2 text-left text-xs transition ${
-                  view === "summary"
-                    ? "bg-[#E9F2FF] font-semibold text-[#0052CC]"
-                    : "text-[#42526E] hover:bg-[#EBECF0]"
-                }`}
-              >
-                <span>Reports</span>
-              </button>
+            <div className="hidden lg:block">
+            {isAdmin && (
+              <AdminNav
+                activeTab={null}
+                activeBoardId={board.boardId}
+                boards={availableBoards}
+                onSelectBoard={switchBoard}
+              />
+            )}
+            <SidebarHeading>{isAdmin ? `${board.clientName} board` : "Planning"}</SidebarHeading>
+            <nav className="space-y-0.5">
+              {navItems.map((item) => {
+                const active = view === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setView(item.id)}
+                    className={`relative flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition ${
+                      active ? "text-[#18181B]" : "text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="nav-active"
+                        transition={SPRING}
+                        className="absolute inset-0 rounded-lg bg-[#F4F4F5]"
+                      >
+                        <span className="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-[#18181B]" />
+                      </motion.span>
+                    )}
+                    <span className="relative">{item.icon}</span>
+                    <span className="relative flex-1">{item.label}</span>
+                    {item.count !== undefined && (
+                      <span
+                        className={`relative rounded-full px-2 py-0.5 text-xs font-semibold ${
+                          active ? "bg-[#18181B] text-white" : "bg-[#F4F4F5] text-[#52525B]"
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </nav>
 
-            {/* QUICK FILTERS */}
-            <p className="mt-5 px-2 text-[10px] font-bold uppercase tracking-wider text-[#5E6C84]">
-              Quick Filters
-            </p>
-            <div className="mt-1 space-y-0.5">
-              {(
-                [
-                  { id: "all", label: "All issues" },
-                  { id: "mine", label: "Assigned to me" },
-                  { id: "unassigned", label: "Unassigned" },
-                  { id: "overdue", label: "Overdue" },
-                ] as const
-              ).map((f) => (
+            <SidebarHeading>Quick filters</SidebarHeading>
+            <div className="space-y-0.5">
+              {filterItems.map((f) => {
+                const active = quickFilter === f.id;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setQuickFilter(f.id)}
+                    className={`flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
+                      active
+                        ? "bg-[#09090B] text-white shadow-sm"
+                        : "text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                    }`}
+                  >
+                    <span style={!active && f.tone ? { color: f.tone } : undefined}>{f.icon}</span>
+                    <span className="flex-1">{f.label}</span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        active ? "text-white/80" : f.tone && filterCounts[f.id] > 0 ? "text-[#C9372C]" : "text-[#71717A]"
+                      }`}
+                    >
+                      {filterCounts[f.id]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <SidebarHeading>Progress</SidebarHeading>
+            <div className="rounded-xl border border-[#E4E4E7] p-3">
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm font-medium text-[#52525B]">Completed</span>
+                <span className="text-sm font-bold text-[#1F845A]">{completionPct}%</span>
+              </div>
+              <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#F4F4F5]">
+                <motion.div
+                  className="h-full rounded-full bg-[#22A06B]"
+                  initial={{ width: 0 }}
+                  animate={{ width: `${completionPct}%` }}
+                  transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
+                />
+              </div>
+              <p className="mt-2 text-xs text-[#71717A]">
+                {doneCount} of {activeCards.length} issues done
+              </p>
+            </div>
+            </div>
+          </div>
+
+          <div className="hidden items-center gap-3 border-t border-[#E4E4E7] p-3 lg:flex">
+            <Avatar name={user.name} size={32} />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-[#09090B]">{user.name}</p>
+              <p className="truncate text-xs capitalize text-[#71717A]">
+                {user.role} · {board.boardId}
+              </p>
+            </div>
+          </div>
+        </aside>
+
+        <main className="min-w-0 flex-1 p-4 sm:p-6">
+          {/* Breadcrumb + title */}
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <nav className="flex items-center gap-1.5 text-sm text-[#71717A]">
+                {isAdmin ? (
+                  <>
+                    <Link href="/client/admin" className="transition hover:text-[#18181B]">
+                      Admin console
+                    </Link>
+                    <span className="text-[#B3B9C4]">/</span>
+                    <Link href="/client/admin?tab=projects" className="transition hover:text-[#18181B]">
+                      Clients
+                    </Link>
+                  </>
+                ) : (
+                  <span>Projects</span>
+                )}
+                <span className="text-[#B3B9C4]">/</span>
+                <span className="font-medium text-[#52525B]">{board.clientName}</span>
+              </nav>
+              <AnimatePresence mode="wait">
+                <motion.h1
+                  key={viewTitle}
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.18 }}
+                  className="mt-1 text-2xl font-bold tracking-tight text-[#09090B] sm:text-[28px]"
+                >
+                  {viewTitle}
+                </motion.h1>
+              </AnimatePresence>
+              {view === "dashboard" && (
+                <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-[#71717A]">
+                  <span className="font-medium text-[#09090B]">
+                    {activeCards.length - doneCount} open
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {doneCount} done ({completionPct}%)
+                  </span>
+                  {overdueCount > 0 && (
+                    <>
+                      <span>·</span>
+                      <span className="font-medium text-[#DC2626]">{overdueCount} overdue</span>
+                    </>
+                  )}
+                  {nowDate && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums text-[#71717A]">
+                        {nowDate.toLocaleDateString(undefined, {
+                          weekday: "short",
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })}{" "}
+                        ·{" "}
+                        {nowDate.toLocaleTimeString(undefined, {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          second: "2-digit",
+                        })}
+                      </span>
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {/* View switcher */}
+              <div className="flex rounded-lg bg-[#F4F4F5]/70 p-1">
+                {navItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setView(item.id)}
+                    className={`relative flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
+                      view === item.id ? "text-[#09090B]" : "text-[#71717A] hover:text-[#09090B]"
+                    }`}
+                  >
+                    {view === item.id && (
+                      <motion.span
+                        layoutId="view-pill"
+                        transition={SPRING}
+                        className="absolute inset-0 rounded-md bg-white shadow-sm"
+                      />
+                    )}
+                    <span className="relative">{item.icon}</span>
+                    <span className="relative hidden sm:inline">{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Toolbar: chips + actions (hidden on Dashboard overview) */}
+          {view !== "dashboard" && (
+          <div className="mb-5 flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {filterItems.slice(1).map((f) => (
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => setQuickFilter(f.id)}
-                  className={`w-full cursor-pointer rounded-[3px] px-2.5 py-1.5 text-left text-xs transition ${
+                  onClick={() => setQuickFilter(quickFilter === f.id ? "all" : f.id)}
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition ${
                     quickFilter === f.id
-                      ? "bg-[#DFE1E6] font-semibold text-[#172B4D]"
-                      : "text-[#42526E] hover:bg-[#EBECF0]"
+                      ? "border-[#18181B] bg-[#F4F4F5] text-[#27272A]"
+                      : "border-[#E4E4E7] bg-white text-[#52525B] hover:border-[#B3B9C4] hover:bg-[#FAFAFA]"
                   }`}
                 >
                   {f.label}
                 </button>
               ))}
-            </div>
-          </div>
-
-          <div className="border-t border-[#DFE1E6] p-3 text-[11px] text-[#5E6C84]">
-            <p className="truncate font-medium text-[#172B4D]">{user.name}</p>
-            <p className="capitalize">{user.role} · {board.boardId}</p>
-          </div>
-        </aside>
-
-        {/* MAIN CONTENT AREA */}
-        <main className="min-w-0 flex-1 bg-white p-5 lg:p-6">
-          {/* Breadcrumb + Board Actions */}
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs text-[#5E6C84]">
-                Projects / {board.clientName}
-              </p>
-              <h1 className="mt-0.5 text-xl font-semibold text-[#172B4D]">
-                {view === "kanban"
-                  ? "Kanban board"
-                  : view === "issues"
-                  ? "Issues"
-                  : "Reports"}
-              </h1>
+              <AnimatePresence>
+                {filtersActive && (
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, scale: 0.8 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.8 }}
+                    onClick={clearFilters}
+                    className="flex cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-sm font-semibold text-[#18181B] hover:bg-[#F4F4F5]"
+                  >
+                    <X size={15} /> Clear filters
+                  </motion.button>
+                )}
+              </AnimatePresence>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setAddingCustomList((v) => !v)}
-                className="cursor-pointer rounded-[3px] border border-[#DFE1E6] bg-[#F4F5F7] px-3 py-1.5 text-xs font-medium text-[#172B4D] hover:bg-[#EBECF0]"
-              >
-                + Custom list
-              </button>
+            <div className="ml-auto flex items-center gap-2">
+              {view === "kanban" && (
+                <button
+                  type="button"
+                  onClick={() => setAddingCustomList((v) => !v)}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-sm font-medium text-[#09090B] transition hover:bg-[#FAFAFA]"
+                >
+                  <Plus size={15} />
+                  Add list
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowArchived((v) => !v)}
-                className="cursor-pointer rounded-[3px] border border-[#DFE1E6] bg-[#F4F5F7] px-3 py-1.5 text-xs font-medium text-[#42526E] hover:bg-[#EBECF0]"
+                className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition ${
+                  showArchived
+                    ? "border-[#18181B] bg-[#F4F4F5] text-[#09090B]"
+                    : "border-[#E4E4E7] bg-white text-[#52525B] hover:bg-[#FAFAFA]"
+                }`}
               >
+                <Archive size={16} />
                 {showArchived ? "Hide archived" : `Archived (${archivedCount})`}
               </button>
             </div>
           </div>
-
-          {errorMsg && (
-            <div
-              role="alert"
-              className="mb-4 flex items-center justify-between rounded-[3px] border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
-            >
-              <span>{errorMsg}</span>
-              <button type="button" onClick={() => setErrorMsg("")} className="cursor-pointer font-medium">
-                Dismiss
-              </button>
-            </div>
           )}
 
-          {addingCustomList && (
+          {view === "kanban" && addingCustomList && (
             <form
               onSubmit={handleAddCustomList}
-              className="mb-4 flex flex-wrap items-center gap-2 rounded-[3px] border border-[#DFE1E6] bg-[#F4F5F7] p-2.5"
+              className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-[#E4E4E7] bg-white p-3"
             >
               <input
                 type="text"
                 value={customListName}
                 onChange={(e) => setCustomListName(e.target.value)}
-                placeholder="Custom list name (e.g. Blocked, QA, Client Approval)"
+                onKeyDown={(e) => e.key === "Escape" && setAddingCustomList(false)}
+                placeholder="Custom list name, e.g. Blocked, QA, Client Approval"
                 maxLength={40}
-                className="min-w-60 flex-1 rounded-[3px] border border-[#DFE1E6] bg-white px-2.5 py-1.5 text-xs text-[#172B4D] outline-none focus:border-[#4C9AFF]"
+                className="min-w-56 flex-1 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-1.5 text-sm text-[#09090B] outline-none focus:border-[#18181B]"
                 autoFocus
               />
               <button
                 type="submit"
                 disabled={saving || !customListName.trim()}
-                className="cursor-pointer rounded-[3px] bg-[#0052CC] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                className="cursor-pointer rounded-lg bg-[#18181B] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Create list
               </button>
@@ -704,551 +1059,854 @@ export default function ClientBoardPage() {
                   setAddingCustomList(false);
                   setCustomListName("");
                 }}
-                className="cursor-pointer rounded-[3px] border border-[#DFE1E6] bg-white px-3 py-1.5 text-xs text-[#42526E]"
+                className="cursor-pointer rounded-lg border border-[#E4E4E7] px-3 py-1.5 text-xs text-[#52525B]"
               >
                 Cancel
               </button>
             </form>
           )}
 
-          {/* VIEW 1: KANBAN BOARD + DASHBOARD ACTIVITY PANEL */}
+          {/* Error banner */}
+          <AnimatePresence>
+            {errorMsg && (
+              <motion.div
+                role="alert"
+                initial={{ opacity: 0, y: -8, height: 0 }}
+                animate={{ opacity: 1, y: 0, height: "auto" }}
+                exit={{ opacity: 0, y: -8, height: 0 }}
+                className="mb-4 overflow-hidden"
+              >
+                <div className="flex items-center justify-between gap-3 rounded-lg border-l-4 border-[#C9372C] bg-[#FFECEB] px-4 py-3 text-sm text-[#AE2E24]">
+                  <span className="font-medium">{errorMsg}</span>
+                  <button
+                    type="button"
+                    onClick={() => setErrorMsg("")}
+                    aria-label="Dismiss error"
+                    className="cursor-pointer rounded p-1 hover:bg-white/60"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* =========================== VIEW: DASHBOARD =========================== */}
+          {view === "dashboard" && (() => {
+            const myTasks = activeCards.filter(
+              (c) => c.assignee?.userId === user.id && c.list !== doneList
+            );
+            const dueTasks = activeCards
+              .filter((c) => c.dueDate && c.list !== doneList)
+              .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
+            const inProgressList =
+              lists.find((l) => l.toLowerCase() === "in progress") || lists[1] || lists[0];
+            const inProgressCount = activeCards.filter((c) => c.list === inProgressList).length;
+
+            return (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <StatCard
+                    icon={<Layers size={16} />}
+                    label="Total tasks"
+                    value={activeCards.length}
+                    onClick={() => {
+                      setQuickFilter("all");
+                      setAssigneeFilter([]);
+                      setView("issues");
+                    }}
+                  />
+                  <StatCard
+                    icon={<Clock size={16} />}
+                    label="In progress"
+                    value={inProgressCount}
+                    onClick={() => setView("kanban")}
+                  />
+                  <StatCard
+                    icon={<CheckCircle2 size={16} />}
+                    label="Completed"
+                    value={doneCount}
+                    onClick={() => setView("kanban")}
+                  />
+                  <StatCard
+                    icon={<AlarmClock size={16} />}
+                    label="Overdue"
+                    value={overdueCount}
+                    color={overdueCount > 0 ? "#C9372C" : undefined}
+                    onClick={() => {
+                      setQuickFilter("overdue");
+                      setView("issues");
+                    }}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                  <div className="space-y-4 lg:col-span-7">
+                    <Panel>
+                      <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
+                        <h2 className="text-sm font-semibold text-[#09090B]">
+                          Your open tasks ({myTasks.length})
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCreateList(lists[0] || "To do");
+                            setShowCreateModal(true);
+                          }}
+                          className="cursor-pointer rounded-md bg-[#18181B] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#27272A]"
+                        >
+                          + New request
+                        </button>
+                      </div>
+
+                      {myTasks.length === 0 ? (
+                        <div className="py-6 text-center">
+                          <p className="text-xs text-[#71717A]">
+                            No open tasks assigned to you right now.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setView("kanban")}
+                            className="mt-2 cursor-pointer text-xs font-medium text-[#09090B] underline"
+                          >
+                            View all {activeCards.length} tasks on the board →
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mt-2 divide-y divide-[#E4E4E7]">
+                          {myTasks.slice(0, 6).map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => setSelectedCardId(c.id)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded px-1 py-2.5 text-left transition-colors hover:bg-[#FAFAFA]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2">
+                                  <PriorityIcon priority={c.priority} />
+                                  <span className="font-mono text-[11px] font-medium text-[#71717A]">
+                                    {cardKeyMap.get(c.id)}
+                                  </span>
+                                  <span className="truncate text-sm font-medium text-[#09090B]">
+                                    {c.title}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2">
+                                <DueChip
+                                  dueDate={c.dueDate}
+                                  dueLabel={c.dueLabel}
+                                  today={today}
+                                  isDone={false}
+                                />
+                                <span className="rounded border border-[#E4E4E7] bg-[#FAFAFA] px-2 py-0.5 text-[11px] font-medium text-[#52525B]">
+                                  {c.list}
+                                </span>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </Panel>
+
+                    <Panel>
+                      <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
+                        <h2 className="text-sm font-semibold text-[#09090B]">Recent updates</h2>
+                        <span className="text-xs text-[#71717A]">
+                          {allBoardActivity.length} total
+                        </span>
+                      </div>
+                      {allBoardActivity.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-[#71717A]">No activity yet.</p>
+                      ) : (
+                        <div className="mt-2 divide-y divide-[#E4E4E7]">
+                          {allBoardActivity.slice(0, 6).map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setSelectedCardId(item.cardId)}
+                              className="flex w-full cursor-pointer items-start justify-between gap-3 rounded px-1 py-2.5 text-left text-xs hover:bg-[#FAFAFA]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[#09090B]">
+                                  <span className="font-medium">{item.actorName}</span>{" "}
+                                  <span className="text-[#71717A]">
+                                    {item.kind === "comment"
+                                      ? "commented on"
+                                      : item.kind === "worklog"
+                                      ? "logged work on"
+                                      : "updated"}
+                                  </span>{" "}
+                                  <span className="font-mono text-[11px] font-medium">
+                                    {item.cardKey}
+                                  </span>
+                                </p>
+                                <p className="mt-0.5 truncate text-[#52525B]">{item.text}</p>
+                              </div>
+                              <span className="shrink-0 text-[11px] text-[#71717A]">
+                                {formatTime(item.timestamp)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </Panel>
+                  </div>
+
+                  <div className="space-y-4 lg:col-span-5">
+                    <Panel>
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-semibold text-[#09090B]">Project progress</h2>
+                        <span className="text-xs font-medium tabular-nums text-[#16A34A]">
+                          {completionPct}% done
+                        </span>
+                      </div>
+
+                      <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-[#F4F4F5]">
+                        {lists.map((l) => {
+                          const count = activeCards.filter((c) => c.list === l).length;
+                          if (!count) return null;
+                          const pct = (count / (activeCards.length || 1)) * 100;
+                          return (
+                            <div
+                              key={l}
+                              style={{ width: `${pct}%`, background: listTheme(l).color }}
+                              title={`${l}: ${count}`}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {lists.map((l) => {
+                          const theme = listTheme(l);
+                          const count = activeCards.filter((c) => c.list === l).length;
+                          return (
+                            <span
+                              key={l}
+                              className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] px-2 py-1 text-xs font-medium"
+                              style={{ background: theme.soft, color: theme.text }}
+                            >
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full"
+                                style={{ background: theme.color }}
+                                aria-hidden
+                              />
+                              {l}
+                              <span className="rounded bg-white/80 px-1 tabular-nums">{count}</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-4 border-t border-[#E4E4E7] pt-3">
+                        <button
+                          type="button"
+                          onClick={() => setView("kanban")}
+                          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-white hover:bg-[#27272A]"
+                        >
+                          Open Kanban board <ArrowRight size={14} />
+                        </button>
+                      </div>
+                    </Panel>
+
+                    <Panel>
+                      <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
+                        <h2 className="text-sm font-semibold text-[#09090B]">
+                          Upcoming milestones ({dueTasks.length})
+                        </h2>
+                      </div>
+                      {dueTasks.length === 0 ? (
+                        <p className="py-6 text-center text-xs text-[#71717A]">
+                          No upcoming due dates set.
+                        </p>
+                      ) : (
+                        <div className="mt-2 space-y-2">
+                          {dueTasks.slice(0, 6).map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => setSelectedCardId(c.id)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2 text-left text-xs hover:border-[#A1A1AA]"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate font-medium text-[#09090B]">{c.title}</p>
+                                <p className="text-[11px] text-[#71717A]">
+                                  {cardKeyMap.get(c.id)} · {c.list}
+                                </p>
+                              </div>
+                              <DueChip
+                                dueDate={c.dueDate}
+                                dueLabel={c.dueLabel}
+                                today={today}
+                                isDone={false}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </Panel>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* =========================== VIEW: BOARD =========================== */}
           {view === "kanban" && (
-            <div className="space-y-6">
-              {/* Mobile Column Switcher */}
-              <div className="flex gap-1.5 overflow-x-auto pb-1 md:hidden">
+            <div className="space-y-8">
+              {/* Mobile column switcher */}
+              <div className="flex gap-2 overflow-x-auto pb-1 md:hidden">
                 {lists.map((listName) => {
                   const count = visibleCards.filter((c) => c.list === listName).length;
                   const active = activeMobileList === listName;
+                  const theme = listTheme(listName);
                   return (
                     <button
                       key={listName}
                       type="button"
                       onClick={() => setMobileList(listName)}
-                      className={`shrink-0 cursor-pointer rounded-[3px] px-3 py-1.5 text-xs font-medium ${
+                      className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full border-2 px-3.5 py-1.5 text-sm font-semibold transition"
+                      style={
                         active
-                          ? "bg-[#0052CC] text-white"
-                          : "border border-[#DFE1E6] bg-[#F4F5F7] text-[#42526E]"
-                      }`}
+                          ? { background: theme.color, borderColor: theme.color, color: "white" }
+                          : { background: "white", borderColor: UI.line, color: UI.ink2 }
+                      }
                     >
-                      {listName} ({count})
+                      {listName}
+                      <span className="text-xs opacity-80">{count}</span>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Kanban Columns */}
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-                {lists.map((listName) => {
-                  const columnCards = visibleCards
-                    .filter((c) => c.list === listName)
-                    .sort((a, b) => a.position - b.position);
-                  const isDropTarget = dropTargetList === listName;
+              {/* Columns */}
+              <LayoutGroup>
+                <div className="-mx-4 flex items-start gap-4 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6">
+                  {lists.map((listName, colIdx) => {
+                    const columnCards = visibleCards
+                      .filter((c) => c.list === listName)
+                      .sort((a, b) => a.position - b.position);
+                    const isDropTarget = dropTargetList === listName;
+                    const theme = listTheme(listName);
+                    const isDoneCol = listName === doneList;
 
-                  return (
-                    <div
-                      key={listName}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        if (dropTargetList !== listName) setDropTargetList(listName);
-                      }}
-                      onDragLeave={(e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                          setDropTargetList(null);
-                        }
-                      }}
-                      onDrop={(e) => handleColumnDrop(e, listName)}
-                      className={`${
-                        activeMobileList === listName ? "flex" : "hidden md:flex"
-                      } min-w-0 flex-col rounded-[4px] p-2.5 transition ${
-                        isDropTarget
-                          ? "bg-[#E9F2FF] ring-2 ring-[#4C9AFF]"
-                          : "bg-[#F4F5F7]"
-                      }`}
-                    >
-                      <div className="mb-2.5 flex items-center justify-between gap-2 px-1">
-                        {renamingList === listName ? (
-                          <form onSubmit={(e) => handleRenameList(e, listName)} className="flex flex-1 gap-1">
-                            <input
-                              type="text"
-                              value={renameValue}
-                              onChange={(e) => setRenameValue(e.target.value)}
-                              className="w-full rounded-[3px] border border-[#4C9AFF] bg-white px-2 py-0.5 text-xs text-[#172B4D]"
-                              autoFocus
-                            />
-                            <button
-                              type="submit"
-                              className="cursor-pointer rounded-[3px] bg-[#0052CC] px-2 py-0.5 text-[10px] text-white"
+                    return (
+                      <motion.section
+                        key={listName}
+                        initial={{ opacity: 0, y: 16 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: colIdx * 0.05, duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dropTargetList !== listName) setDropTargetList(listName);
+                        }}
+                        onDragLeave={(e) => {
+                          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                            setDropTargetList(null);
+                          }
+                        }}
+                        onDrop={(e) => handleColumnDrop(e, listName)}
+                        aria-label={`${listName} column`}
+                        className={`${
+                          activeMobileList === listName ? "flex" : "hidden md:flex"
+                        } group/col w-full min-w-0 shrink-0 flex-col rounded-xl transition-[background-color,box-shadow] duration-200 md:w-[300px] xl:w-auto xl:min-w-[240px] xl:flex-1`}
+                        style={{
+                          background: isDropTarget ? theme.soft : UI.column,
+                          boxShadow: isDropTarget ? `0 0 0 2px ${theme.color}` : undefined,
+                        }}
+                      >
+                        <div
+                          className="h-1 rounded-t-xl"
+                          style={{ background: theme.color }}
+                          aria-hidden
+                        />
+                        {/* Column header */}
+                        <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
+                          {renamingList === listName ? (
+                            <form
+                              onSubmit={(e) => handleRenameList(e, listName)}
+                              className="flex flex-1 gap-1.5"
                             >
-                              Save
-                            </button>
-                          </form>
-                        ) : (
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <h2
-                              onDoubleClick={() => {
-                                setRenamingList(listName);
-                                setRenameValue(listName);
-                              }}
-                              title="Double-click to rename list"
-                              className="cursor-pointer truncate text-[11px] font-bold uppercase tracking-wider text-[#5E6C84]"
-                            >
-                              {listName}
-                            </h2>
-                            <span className="rounded-full bg-[#DFE1E6] px-1.5 py-0.5 text-[10px] font-semibold text-[#42526E]">
-                              {columnCards.length}
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="flex items-center gap-1">
-                          {columnCards.length > 0 && (
-                            <button
-                              type="button"
-                              draggable
-                              onDragStart={(e) => handleListDragStart(e, listName)}
-                              onDragEnd={handleDragEnd}
-                              title={`Drag to move all ${columnCards.length} tasks in "${listName}"`}
-                              className="cursor-grab rounded-[3px] border border-[#DFE1E6] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#42526E] hover:bg-[#EBECF0] active:cursor-grabbing"
-                            >
-                              ⋮⋮ Move all
-                            </button>
-                          )}
-                          {!(DEFAULT_LISTS as readonly string[]).includes(listName) && (
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => {
-                                const msg =
-                                  columnCards.length > 0
-                                    ? `Delete custom list "${listName}"? Its ${columnCards.length} task(s) will be moved to "${lists[0]}".`
-                                    : `Delete custom list "${listName}"?`;
-                                if (window.confirm(msg)) {
-                                  void mutateBoard({ action: "delete_list", name: listName });
-                                }
-                              }}
-                              title={`Delete custom list "${listName}"`}
-                              className="cursor-pointer rounded-[3px] border border-[#DFE1E6] bg-white px-1.5 py-0.5 text-[10px] font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
-                            >
-                              ✕
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {isDropTarget && dragSourceList && dragSourceList !== listName && (
-                        <div className="mb-2 rounded-[3px] border border-dashed border-[#0052CC] bg-white px-2 py-1.5 text-center text-[11px] font-medium text-[#0052CC]">
-                          Drop to move all tasks from &ldquo;{dragSourceList}&rdquo;
-                        </div>
-                      )}
-
-                      <div className="flex flex-1 flex-col gap-2">
-                        {columnCards.map((card, cardIdx) => {
-                          const totalMins = (card.worklogs || []).reduce(
-                            (acc, w) => acc + (w.timeSpentMinutes || 0),
-                            0
-                          );
-                          return (
-                            <div
-                              key={card.id}
-                              draggable={isAdmin || card.clientEditable !== false}
-                              onDragStart={(e) => handleCardDragStart(e, card.id)}
-                              onDragEnd={handleDragEnd}
-                              onDragOver={(e) => {
-                                if (dragCardId && dragCardId !== card.id) {
-                                  e.preventDefault();
-                                }
-                              }}
-                              onDrop={(e) => handleCardDrop(e, listName, cardIdx)}
-                              onClick={() => setSelectedCardId(card.id)}
-                              className={`w-full cursor-pointer rounded-[3px] border border-[#DFE1E6] bg-white p-3 text-left shadow-2xs transition hover:bg-[#FAFBFC] ${
-                                card.archived ? "opacity-60" : ""
-                              } ${dragCardId === card.id ? "opacity-40" : ""}`}
-                            >
-                              <p className="text-sm font-medium leading-snug text-[#172B4D]">
-                                {card.title}
-                              </p>
-
-                              {card.description && (
-                                <p className="mt-1 line-clamp-2 text-xs text-[#5E6C84]">
-                                  {card.description}
-                                </p>
-                              )}
-
-                              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[#5E6C84]">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono text-[10px] font-semibold text-[#42526E]">
-                                    {cardKeyMap.get(card.id)}
-                                  </span>
-                                  {card.priority && card.priority !== "Medium" && (
-                                    <span
-                                      className={`rounded-[3px] px-1.5 py-0.5 text-[10px] font-semibold ${
-                                        card.priority === "Urgent"
-                                          ? "bg-red-100 text-red-700"
-                                          : card.priority === "High"
-                                          ? "bg-amber-100 text-amber-800"
-                                          : "bg-[#F4F5F7] text-[#42526E]"
-                                      }`}
-                                    >
-                                      {card.priority}
-                                    </span>
-                                  )}
-                                  {(card.dueDate || card.dueLabel) && (
-                                    <span className="rounded-[3px] bg-[#F4F5F7] px-1.5 py-0.5 text-[10px] font-medium text-[#42526E]">
-                                      {card.dueLabel
-                                        ? `${card.dueLabel}${card.dueDate ? ` · ${card.dueDate}` : ""}`
-                                        : card.dueDate}
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-2 text-[10px]">
-                                  {card.clientEditable === false && (
-                                    <span title="Locked by team" className="rounded-[3px] bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
-                                      🔒
-                                    </span>
-                                  )}
-                                  {card.assignee && (
-                                    <span className="rounded-[3px] bg-[#E9F2FF] px-1.5 py-0.5 font-medium text-[#0052CC]">
-                                      {card.assignee.name}
-                                    </span>
-                                  )}
-                                  <span>💬 {card.comments?.length || 0}</span>
-                                  {totalMins > 0 && <span>⏱ {formatMinutes(totalMins)}</span>}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      <div className="mt-2.5">
-                        {addingInList === listName ? (
-                          <form
-                            onSubmit={(e) => handleCreateCard(e, listName)}
-                            className="space-y-2 rounded-[3px] border border-[#DFE1E6] bg-white p-2"
-                          >
-                            <input
-                              type="text"
-                              value={newTitle}
-                              onChange={(e) => setNewTitle(e.target.value)}
-                              placeholder="What needs to be done?"
-                              className="w-full rounded-[3px] border border-[#DFE1E6] px-2 py-1.5 text-xs text-[#172B4D] outline-none focus:border-[#4C9AFF]"
-                              autoFocus
-                            />
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="submit"
-                                disabled={saving || !newTitle.trim()}
-                                className="cursor-pointer rounded-[3px] bg-[#0052CC] px-3 py-1 text-xs font-medium text-white disabled:opacity-50"
+                              <input
+                                type="text"
+                                value={renameValue}
+                                onChange={(e) => setRenameValue(e.target.value)}
+                                onBlur={() => setRenamingList(null)}
+                                onKeyDown={(e) => e.key === "Escape" && setRenamingList(null)}
+                                className="w-full rounded-md border-2 border-[#388BFF] bg-white px-2 py-1 text-sm font-semibold text-[#09090B] outline-none"
+                                autoFocus
+                              />
+                            </form>
+                          ) : (
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ background: theme.color }}
+                              />
+                              <h2
+                                onDoubleClick={() => {
+                                  setRenamingList(listName);
+                                  setRenameValue(listName);
+                                }}
+                                title="Double-click to rename"
+                                className="cursor-text truncate text-sm font-bold uppercase tracking-wide"
+                                style={{ color: theme.text }}
                               >
-                                {saving ? "Adding..." : "Add"}
-                              </button>
+                                {listName}
+                              </h2>
+                              <motion.span
+                                key={columnCards.length}
+                                initial={{ scale: 1.4 }}
+                                animate={{ scale: 1 }}
+                                className="rounded-full px-2 py-0.5 text-xs font-bold"
+                                style={{ background: "white", color: theme.text }}
+                              >
+                                {columnCards.length}
+                              </motion.span>
+                              {isDoneCol && columnCards.length > 0 && (
+                                <CheckCircle2 size={16} style={{ color: theme.color }} />
+                              )}
+                            </div>
+                          )}
+
+                          <div className="flex items-center gap-0.5 opacity-70 transition group-hover/col:opacity-100">
+                            {columnCards.length > 0 && (
                               <button
                                 type="button"
+                                draggable
+                                onDragStart={(e) => handleListDragStart(e, listName)}
+                                onDragEnd={handleDragEnd}
+                                title={`Drag onto another column to move all ${columnCards.length} issues`}
+                                aria-label={`Move all issues in ${listName}`}
+                                className="flex h-7 cursor-grab items-center gap-1 rounded-md px-1.5 text-xs font-semibold text-[#52525B] transition hover:bg-white active:cursor-grabbing"
+                              >
+                                <GripVertical size={15} />
+                                <span className="hidden 2xl:inline">Move all</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAddingInList(listName);
+                                setNewTitle("");
+                              }}
+                              title={`Add issue to ${listName}`}
+                              aria-label={`Add issue to ${listName}`}
+                              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#52525B] transition hover:bg-white"
+                            >
+                              <Plus size={16} />
+                            </button>
+                            {!(DEFAULT_LISTS as readonly string[]).includes(listName) && (
+                              <button
+                                type="button"
+                                disabled={saving}
                                 onClick={() => {
-                                  setAddingInList(null);
+                                  const msg =
+                                    columnCards.length > 0
+                                      ? `Delete custom list "${listName}"? Its ${columnCards.length} task(s) will be moved to "${lists[0]}".`
+                                      : `Delete custom list "${listName}"?`;
+                                  if (window.confirm(msg)) {
+                                    void mutateBoard({ action: "delete_list", name: listName });
+                                  }
+                                }}
+                                title={`Delete list "${listName}"`}
+                                aria-label={`Delete list ${listName}`}
+                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#C9372C] transition hover:bg-[#FFECEB] disabled:opacity-50"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <AnimatePresence>
+                          {isDropTarget && dragSourceList && dragSourceList !== listName && (
+                            <motion.div
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: "auto" }}
+                              exit={{ opacity: 0, height: 0 }}
+                              className="mx-2 mb-2 overflow-hidden"
+                            >
+                              <div
+                                className="rounded-lg border-2 border-dashed bg-white/70 px-3 py-3 text-center text-sm font-semibold"
+                                style={{ borderColor: theme.color, color: theme.text }}
+                              >
+                                Drop to move every issue from &ldquo;{dragSourceList}&rdquo;
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+
+                        {/* Cards */}
+                        <div className="flex min-h-[72px] flex-1 flex-col gap-2 px-2 pb-1">
+                          <AnimatePresence initial={false}>
+                            {columnCards.map((card, cardIdx) => (
+                              <BoardCardTile
+                                key={card.id}
+                                card={card}
+                                cardKey={cardKeyMap.get(card.id) || ""}
+                                today={today}
+                                isDone={isDoneCol}
+                                index={cardIdx}
+                                draggable={isAdmin || card.clientEditable !== false}
+                                isDragging={dragCardId === card.id}
+                                showDropLine={dragOverCardId === card.id && dragCardId !== card.id}
+                                dropColor={theme.color}
+                                columnColor={theme.color}
+                                onOpen={() => setSelectedCardId(card.id)}
+                                onDragStart={(e) => handleCardDragStart(e, card.id)}
+                                onDragEnd={handleDragEnd}
+                                onDragOver={(e) => {
+                                  if (dragCardId && dragCardId !== card.id) {
+                                    e.preventDefault();
+                                    if (dragOverCardId !== card.id) setDragOverCardId(card.id);
+                                  }
+                                }}
+                                onDrop={(e) => handleCardDrop(e, listName, cardIdx)}
+                              />
+                            ))}
+                          </AnimatePresence>
+
+                          {columnCards.length === 0 && addingInList !== listName && (
+                            <motion.div
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              className="flex flex-1 flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#E4E4E7] px-3 py-6 text-center"
+                            >
+                              <Inbox size={22} className="text-[#B3B9C4]" />
+                              <p className="mt-1.5 text-sm text-[#71717A]">
+                                {filtersActive ? "No matching issues" : "Drop issues here"}
+                              </p>
+                            </motion.div>
+                          )}
+                        </div>
+
+                        {/* Quick add */}
+                        <div className="p-2">
+                          <AnimatePresence mode="wait" initial={false}>
+                            {addingInList === listName ? (
+                              <motion.form
+                                key="form"
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: 6 }}
+                                onSubmit={(e) => handleCreateCard(e, listName)}
+                                className="space-y-2"
+                              >
+                                <textarea
+                                  value={newTitle}
+                                  onChange={(e) => setNewTitle(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" && !e.shiftKey) {
+                                      e.preventDefault();
+                                      e.currentTarget.form?.requestSubmit();
+                                    }
+                                    if (e.key === "Escape") setAddingInList(null);
+                                  }}
+                                  placeholder="What needs to be done?"
+                                  rows={2}
+                                  className="w-full resize-none rounded-lg border-2 border-[#388BFF] bg-white px-3 py-2 text-sm text-[#09090B] shadow-sm outline-none placeholder:text-[#A1A1AA]"
+                                  autoFocus
+                                />
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="submit"
+                                    disabled={saving || !newTitle.trim()}
+                                    className="cursor-pointer rounded-lg bg-[#18181B] px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    {saving ? "Adding…" : "Add issue"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setAddingInList(null);
+                                      setNewTitle("");
+                                    }}
+                                    aria-label="Cancel"
+                                    className="cursor-pointer rounded-lg p-1.5 text-[#52525B] transition hover:bg-[#E4E4E7]"
+                                  >
+                                    <X size={18} />
+                                  </button>
+                                  <span className="ml-auto hidden text-xs text-[#71717A] sm:inline">
+                                    Enter to add
+                                  </span>
+                                </div>
+                              </motion.form>
+                            ) : (
+                              <motion.button
+                                key="btn"
+                                type="button"
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                exit={{ opacity: 0 }}
+                                onClick={() => {
+                                  setAddingInList(listName);
                                   setNewTitle("");
                                 }}
-                                className="cursor-pointer text-xs text-[#5E6C84] hover:text-[#172B4D]"
+                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-[#52525B] transition hover:bg-[#E4E4E7]/70 hover:text-[#09090B]"
                               >
-                                Cancel
-                              </button>
-                            </div>
-                          </form>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setAddingInList(listName)}
-                            className="w-full cursor-pointer rounded-[3px] px-2 py-1.5 text-left text-xs font-medium text-[#5E6C84] transition hover:bg-[#EBECF0] hover:text-[#172B4D]"
-                          >
-                            + Create issue
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                                <Plus size={17} />
+                                Create issue
+                              </motion.button>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      </motion.section>
+                    );
+                  })}
 
-              {/* DASHBOARD 2-COLUMN BOTTOM: ACTIVITY (LEFT) + DETAILS & UPCOMING (RIGHT) */}
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                {/* LEFT (7 cols): Activity Panel */}
-                <section className="rounded-[4px] border border-[#DFE1E6] bg-white p-4 lg:col-span-7">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DFE1E6] pb-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <h2 className="mr-2 text-sm font-semibold text-[#172B4D]">Activity</h2>
-                      <span className="mr-1 text-xs text-[#5E6C84]">Show:</span>
-                      {(
-                        [
-                          { id: "all", label: "All" },
-                          { id: "comments", label: `${totalBoardComments} Comments` },
-                          { id: "history", label: "History" },
-                          {
-                            id: "worklog",
-                            label: `Work log (${formatMinutes(totalWorkMinutes) || "0m"})`,
-                          },
-                        ] as const
-                      ).map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setBoardActivityTab(t.id)}
-                          className={`cursor-pointer rounded-[3px] px-2 py-1 text-xs font-medium transition ${
-                            boardActivityTab === t.id
-                              ? "bg-[#42526E] text-white"
-                              : "bg-[#F4F5F7] text-[#42526E] hover:bg-[#EBECF0]"
-                          }`}
-                        >
-                          {t.label}
-                        </button>
-                      ))}
-                    </div>
+                </div>
+              </LayoutGroup>
 
+              {/* ===================== DASHBOARD BELOW BOARD ===================== */}
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                {/* Activity */}
+                <Panel className="lg:col-span-7">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E4E7] pb-3">
+                    <div className="flex items-center gap-2">
+                      <IconBadge color="#18181B" soft="#F4F4F5">
+                        <Activity size={17} />
+                      </IconBadge>
+                      <h2 className="text-base font-bold text-[#09090B]">Activity</h2>
+                    </div>
                     <button
                       type="button"
                       onClick={() => setBoardActivityNewest((v) => !v)}
-                      className="cursor-pointer text-xs font-medium text-[#42526E] hover:text-[#172B4D]"
+                      className="cursor-pointer rounded-md px-2 py-1 text-sm font-medium text-[#52525B] transition hover:bg-[#F4F4F5]"
                     >
                       {boardActivityNewest ? "Newest first ↓" : "Oldest first ↑"}
                     </button>
                   </div>
 
-                  <div className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1">
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: "all", label: "All", icon: <Layers size={15} /> },
+                        {
+                          id: "comments",
+                          label: `Comments (${totalBoardComments})`,
+                          icon: <MessageSquare size={15} />,
+                        },
+                        { id: "history", label: "History", icon: <History size={15} /> },
+                      ] as const
+                    ).map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setBoardActivityTab(t.id)}
+                        className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+                          boardActivityTab === t.id
+                            ? "text-white"
+                            : "bg-[#F4F4F5] text-[#52525B] hover:bg-[#E4E4E7]"
+                        }`}
+                      >
+                        {boardActivityTab === t.id && (
+                          <motion.span
+                            layoutId="activity-pill"
+                            transition={SPRING}
+                            className="absolute inset-0 rounded-full bg-[#09090B]"
+                          />
+                        )}
+                        <span className="relative">{t.icon}</span>
+                        <span className="relative">{t.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
                     {filteredBoardActivity.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-[#5E6C84]">
-                        No activity recorded in this tab yet.
-                      </p>
+                      <EmptyState icon={<Activity size={22} />} text="No activity in this tab yet." />
                     ) : (
-                      filteredBoardActivity.slice(0, 40).map((item) => (
-                        <div
-                          key={item.id}
+                      filteredBoardActivity.slice(0, 40).map((item, i) => (
+                        <motion.button
+                          key={`${boardActivityTab}-${item.id}`}
+                          type="button"
+                          initial={{ opacity: 0, x: -6 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          transition={{ delay: Math.min(i, 12) * 0.02 }}
                           onClick={() => setSelectedCardId(item.cardId)}
-                          className="flex cursor-pointer items-start justify-between gap-3 rounded-[3px] border border-[#DFE1E6]/70 bg-[#FAFBFC] px-3 py-2 text-xs transition hover:bg-[#F4F5F7]"
+                          className="group flex w-full cursor-pointer items-start gap-3 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA]/60 px-3 py-2.5 text-left transition hover:border-[#A1A1AA] hover:bg-white"
                         >
+                          <Avatar name={item.actorName} size={28} />
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="rounded-[3px] bg-[#DFE1E6] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#172B4D]">
-                                {item.cardKey}
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <span className="font-semibold text-[#09090B]">{item.actorName}</span>
+                                <span className="rounded border border-[#E4E4E7] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#52525B]">
+                                  {item.kind === "comment"
+                                    ? item.isReply
+                                      ? "Replied"
+                                      : "Comment"
+                                    : "Update"}
+                                </span>
+                                <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#09090B]">
+                                  {item.cardKey}
+                                </span>
+                                <span className="truncate text-[#71717A] group-hover:text-[#52525B]">
+                                  {item.cardTitle}
+                                </span>
+                              </div>
+                              <span className="shrink-0 text-[11px] tabular-nums text-[#71717A]">
+                                {formatTime(item.timestamp)}
                               </span>
-                              <span className="font-semibold text-[#172B4D]">{item.actorName}</span>
-                              <span className="rounded-[3px] border border-[#DFE1E6] bg-white px-1.5 py-0.5 text-[10px] text-[#5E6C84]">
-                                {item.kind === "comment"
-                                  ? "commented"
-                                  : item.kind === "worklog"
-                                  ? "worklog"
-                                  : "history"}
-                              </span>
-                              <span className="truncate text-[#5E6C84]">on {item.cardTitle}</span>
                             </div>
-                            <p className="mt-1 whitespace-pre-wrap text-[#172B4D]">{item.text}</p>
+                            <p
+                              className={`mt-1.5 whitespace-pre-wrap text-xs leading-relaxed ${
+                                item.kind === "comment"
+                                  ? "rounded-md border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-[#09090B]"
+                                  : "text-[#52525B]"
+                              }`}
+                            >
+                              {item.text}
+                            </p>
                           </div>
-                          <span className="shrink-0 text-[11px] text-[#5E6C84]">
-                            {formatTime(item.timestamp)}
-                          </span>
-                        </div>
+                        </motion.button>
                       ))
                     )}
                   </div>
-                </section>
+                </Panel>
 
-                {/* RIGHT (5 cols): Details, Upcoming Due Dates & Team */}
-                <aside className="space-y-4 lg:col-span-5">
-                  {/* Board Progress & Time */}
-                  <div className="rounded-[4px] border border-[#DFE1E6] bg-white p-4">
-                    <div className="flex items-center justify-between border-b border-[#DFE1E6] pb-2">
-                      <h2 className="text-sm font-semibold text-[#172B4D]">Details</h2>
-                      <span className="text-[11px] text-[#5E6C84]">
-                        {board.cards.filter((c) => !c.archived && c.list === doneList).length}/
-                        {board.cards.filter((c) => !c.archived).length} Done
-                      </span>
-                    </div>
-
-                    <div className="mt-3 space-y-3 text-xs">
-                      <div>
-                        <div className="mb-1 flex justify-between text-[11px] text-[#5E6C84]">
-                          <span>Completion</span>
-                          <span className="font-medium text-[#172B4D]">
-                            {Math.round(
-                              (board.cards.filter((c) => !c.archived && c.list === doneList).length /
-                                (board.cards.filter((c) => !c.archived).length || 1)) *
-                                100
-                            )}
-                            %
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#F4F5F7]">
-                          <div
-                            className="h-full rounded-full bg-[#0052CC]"
-                            style={{
-                              width: `${Math.round(
-                                (board.cards.filter((c) => !c.archived && c.list === doneList)
-                                  .length /
-                                  (board.cards.filter((c) => !c.archived).length || 1)) *
-                                  100
-                              )}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-2 pt-1">
-                        <div className="rounded-[3px] bg-[#F4F5F7] p-2">
-                          <p className="text-[10px] uppercase text-[#5E6C84]">Open</p>
-                          <p className="mt-0.5 text-sm font-semibold text-[#172B4D]">
-                            {board.cards.filter((c) => !c.archived && c.list !== doneList).length}
-                          </p>
-                        </div>
-                        <div className="rounded-[3px] bg-[#F4F5F7] p-2">
-                          <p className="text-[10px] uppercase text-[#5E6C84]">Overdue</p>
-                          <p className="mt-0.5 text-sm font-semibold text-red-600">
-                            {
-                              board.cards.filter(
-                                (c) =>
-                                  !c.archived && c.dueDate && c.dueDate < today && c.list !== doneList
-                              ).length
-                            }
-                          </p>
-                        </div>
-                        <div className="rounded-[3px] bg-[#F4F5F7] p-2">
-                          <p className="text-[10px] uppercase text-[#5E6C84]">Logged</p>
-                          <p className="mt-0.5 text-sm font-semibold text-[#172B4D]">
-                            {formatMinutes(totalWorkMinutes) || "0m"}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Upcoming / Named Due Dates */}
-                  <div className="rounded-[4px] border border-[#DFE1E6] bg-white p-4">
-                    <h3 className="border-b border-[#DFE1E6] pb-2 text-xs font-bold uppercase tracking-wider text-[#5E6C84]">
-                      Upcoming &amp; Named Due Dates
-                    </h3>
-                    <div className="mt-2.5 max-h-36 space-y-1.5 overflow-y-auto">
-                      {board.cards.filter((c) => !c.archived && (c.dueDate || c.dueLabel)).length ===
-                      0 ? (
-                        <p className="py-2 text-xs text-[#5E6C84]">
-                          No due dates set yet. Click any task to add a due date &amp; name.
+                {/* Right column */}
+                <div className="space-y-5 lg:col-span-5">
+                  <Panel>
+                    <div className="flex items-center gap-4">
+                      <ProgressRing pct={completionPct} />
+                      <div className="min-w-0">
+                        <h2 className="text-base font-bold text-[#09090B]">Project health</h2>
+                        <p className="text-sm text-[#71717A]">
+                          {doneCount} of {activeCards.length} issues complete
                         </p>
+                      </div>
+                    </div>
+                    <div className="mt-4 grid grid-cols-3 gap-2">
+                      <MiniStat label="Open" value={activeCards.length - doneCount} />
+                      <MiniStat label="Done" value={doneCount} />
+                      <MiniStat label="Overdue" value={filterCounts.overdue} />
+                    </div>
+                  </Panel>
+
+                  <Panel>
+                    <div className="flex items-center gap-2 border-b border-[#E4E4E7] pb-3">
+                      <IconBadge color="#52525B" soft="#F4F4F5">
+                        <Clock size={17} />
+                      </IconBadge>
+                      <h3 className="text-base font-bold text-[#09090B]">Upcoming due dates</h3>
+                    </div>
+                    <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+                      {activeCards.filter((c) => c.dueDate || c.dueLabel).length === 0 ? (
+                        <EmptyState
+                          icon={<Clock size={22} />}
+                          text="No due dates yet. Open any issue to set one."
+                        />
                       ) : (
-                        board.cards
-                          .filter((c) => !c.archived && (c.dueDate || c.dueLabel))
+                        activeCards
+                          .filter((c) => c.dueDate || c.dueLabel)
                           .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"))
-                          .map((c) => {
-                            const isLate = Boolean(c.dueDate && c.dueDate < today && c.list !== doneList);
-                            return (
-                              <button
-                                key={c.id}
-                                type="button"
-                                onClick={() => setSelectedCardId(c.id)}
-                                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[3px] border border-[#DFE1E6]/70 bg-[#FAFBFC] px-2.5 py-1.5 text-left text-xs hover:bg-[#F4F5F7]"
-                              >
-                                <div className="min-w-0 flex-1">
-                                  <span className="mr-1.5 font-mono text-[10px] font-semibold text-[#42526E]">
-                                    {cardKeyMap.get(c.id)}
-                                  </span>
-                                  <span className="truncate font-medium text-[#172B4D]">{c.title}</span>
-                                </div>
-                                <span
-                                  className={`shrink-0 rounded-[3px] px-1.5 py-0.5 text-[10px] font-medium ${
-                                    isLate
-                                      ? "bg-red-100 text-red-700"
-                                      : "bg-[#E9F2FF] text-[#0052CC]"
-                                  }`}
-                                >
-                                  {c.dueLabel ? `${c.dueLabel}${c.dueDate ? ` · ${c.dueDate}` : ""}` : c.dueDate}
+                          .map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => setSelectedCardId(c.id)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition hover:bg-[#FAFAFA]"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <PriorityIcon priority={c.priority} />
+                                <span className="shrink-0 text-xs font-semibold text-[#71717A]">
+                                  {cardKeyMap.get(c.id)}
                                 </span>
-                              </button>
-                            );
-                          })
+                                <span className="truncate text-sm font-medium text-[#09090B]">{c.title}</span>
+                              </div>
+                              <DueChip
+                                dueDate={c.dueDate}
+                                dueLabel={c.dueLabel}
+                                today={today}
+                                isDone={c.list === doneList}
+                              />
+                            </button>
+                          ))
                       )}
                     </div>
-                  </div>
-
-                  {/* Team / Assignees */}
-                  <div className="rounded-[4px] border border-[#DFE1E6] bg-white p-4">
-                    <h3 className="border-b border-[#DFE1E6] pb-2 text-xs font-bold uppercase tracking-wider text-[#5E6C84]">
-                      Team &amp; Workload
-                    </h3>
-                    <div className="mt-2.5 space-y-1.5">
-                      {assignableUsers.map((u) => {
-                        const assignedCount = board.cards.filter(
-                          (c) => !c.archived && c.assignee?.userId === u.id
-                        ).length;
-                        return (
-                          <div
-                            key={u.id}
-                            className="flex items-center justify-between gap-2 rounded-[3px] px-1.5 py-1 text-xs"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#0052CC] text-[9px] font-semibold text-white">
-                                {u.name
-                                  .split(" ")
-                                  .map((n) => n[0])
-                                  .join("")
-                                  .slice(0, 2)
-                                  .toUpperCase()}
-                              </span>
-                              <span className="truncate font-medium text-[#172B4D]">{u.name}</span>
-                              <span className="rounded-[3px] bg-[#F4F5F7] px-1.5 py-0.5 text-[10px] text-[#5E6C84]">
-                                {u.role === "admin" ? "Team" : "Client"}
-                              </span>
-                            </div>
-                            <span className="text-[11px] font-medium text-[#42526E]">
-                              {assignedCount} tasks
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </aside>
+                  </Panel>
+                </div>
               </div>
             </div>
           )}
 
-          {/* VIEW 2: JIRA-STYLE ISSUES SPLIT VIEW */}
+          {/* =========================== VIEW: ISSUES =========================== */}
           {view === "issues" && (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div className="max-h-[78vh] space-y-1.5 overflow-y-auto rounded-[4px] border border-[#DFE1E6] bg-[#F4F5F7] p-2.5 lg:col-span-4">
-                <p className="px-1 pb-1 text-[11px] font-bold uppercase tracking-wider text-[#5E6C84]">
-                  Issues ({visibleCards.length})
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+            >
+              <div className="max-h-[78vh] overflow-y-auto rounded-xl border border-[#E4E4E7] bg-white p-2 shadow-sm lg:col-span-4">
+                <p className="px-2 pt-1 pb-2 text-xs font-bold uppercase tracking-wider text-[#71717A]">
+                  {visibleCards.length} {visibleCards.length === 1 ? "issue" : "issues"}
                 </p>
                 {visibleCards.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-[#5E6C84]">No matching issues.</p>
+                  <EmptyState icon={<Search size={22} />} text="No matching issues." />
                 ) : (
-                  visibleCards.map((c) => {
-                    const isActive = activeIssue?.id === c.id;
-                    return (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => setActiveIssueId(c.id)}
-                        className={`w-full cursor-pointer rounded-[3px] border p-2.5 text-left transition ${
-                          isActive
-                            ? "border-[#4C9AFF] bg-[#E9F2FF]"
-                            : "border-[#DFE1E6] bg-white hover:bg-[#FAFBFC]"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[10px]">
-                          <span className="font-mono font-semibold text-[#42526E]">
-                            {cardKeyMap.get(c.id)}
-                          </span>
-                          <span className="rounded-[3px] bg-[#F4F5F7] px-1.5 py-0.5 font-medium text-[#42526E]">
-                            {c.list}
-                          </span>
-                        </div>
-                        <p className="mt-1 truncate text-xs font-medium text-[#172B4D]">{c.title}</p>
-                        <p className="mt-1 text-[11px] text-[#5E6C84]">
-                          {c.assignee ? c.assignee.name : "Unassigned"} · 💬 {c.comments?.length || 0}
-                        </p>
-                      </button>
-                    );
-                  })
+                  <div className="space-y-1">
+                    {visibleCards.map((c) => {
+                      const isActive = activeIssue?.id === c.id;
+                      const theme = listTheme(c.list);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setActiveIssueId(c.id)}
+                          className={`relative w-full cursor-pointer rounded-lg p-3 text-left transition ${
+                            isActive ? "" : "hover:bg-[#FAFAFA]"
+                          }`}
+                        >
+                          {isActive && (
+                            <motion.span
+                              layoutId="issue-active"
+                              transition={SPRING}
+                              className="absolute inset-0 rounded-lg border-2 border-[#388BFF] bg-[#F4F4F5]"
+                            />
+                          )}
+                          <div className="relative flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <PriorityIcon priority={c.priority} />
+                              <span className="text-xs font-semibold text-[#71717A]">
+                                {cardKeyMap.get(c.id)}
+                              </span>
+                            </div>
+                            <span
+                              className="rounded px-2 py-0.5 text-[11px] font-bold uppercase"
+                              style={{ background: theme.soft, color: theme.text }}
+                            >
+                              {c.list}
+                            </span>
+                          </div>
+                          <p className="relative mt-1.5 truncate text-sm font-semibold text-[#09090B]">
+                            {c.title}
+                          </p>
+                          <div className="relative mt-2 flex items-center justify-between text-xs text-[#71717A]">
+                            <span className="flex items-center gap-1.5">
+                              {c.assignee ? (
+                                <>
+                                  <Avatar name={c.assignee.name} size={20} />
+                                  {c.assignee.name}
+                                </>
+                              ) : (
+                                "Unassigned"
+                              )}
+                            </span>
+                            <span className="flex items-center gap-1">
+                              <MessageSquare size={13} /> {c.comments?.length || 0}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
-              <div className="rounded-[4px] border border-[#DFE1E6] bg-white p-5 lg:col-span-8">
+              <div className="rounded-xl border border-[#E4E4E7] bg-white p-5 shadow-sm lg:col-span-8">
                 {activeIssue ? (
                   <CardDetailPanel
                     key={activeIssue.id + activeIssue.updatedAt}
@@ -1264,233 +1922,362 @@ export default function ClientBoardPage() {
                     onMutate={mutateCard}
                   />
                 ) : (
-                  <p className="py-12 text-center text-xs text-[#5E6C84]">
-                    Select an issue from the list or click + Create to add one.
-                  </p>
+                  <EmptyState
+                    icon={<ListTodo size={22} />}
+                    text="Select an issue from the list, or press C to create one."
+                  />
                 )}
               </div>
-            </div>
+            </motion.div>
           )}
 
-          {/* VIEW 3: REPORTS / SUMMARY */}
-          {view === "summary" && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <div className="rounded-[4px] border border-[#DFE1E6] bg-[#FAFBFC] p-4">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#5E6C84]">
-                    Active Tasks
-                  </p>
-                  <p className="mt-1 text-2xl font-semibold text-[#172B4D]">
-                    {board.cards.filter((c) => !c.archived).length}
-                  </p>
-                </div>
-                <div className="rounded-[4px] border border-[#DFE1E6] bg-[#FAFBFC] p-4">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#5E6C84]">
-                    Completed
-                  </p>
-                  <p className="mt-1 text-2xl font-semibold text-emerald-600">
-                    {board.cards.filter((c) => !c.archived && c.list === doneList).length}
-                  </p>
-                </div>
-                <div className="rounded-[4px] border border-[#DFE1E6] bg-[#FAFBFC] p-4">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#5E6C84]">
-                    Overdue
-                  </p>
-                  <p className="mt-1 text-2xl font-semibold text-red-600">
-                    {
-                      board.cards.filter(
-                        (c) => !c.archived && c.dueDate && c.dueDate < today && c.list !== doneList
-                      ).length
-                    }
-                  </p>
-                </div>
-                <div className="rounded-[4px] border border-[#DFE1E6] bg-[#FAFBFC] p-4">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#5E6C84]">
-                    Logged Work
-                  </p>
-                  <p className="mt-1 text-2xl font-semibold text-[#172B4D]">
-                    {formatMinutes(totalWorkMinutes) || "0m"}
-                  </p>
-                </div>
-              </div>
+          {/* =========================== VIEW: REPORTS =========================== */}
+          {view === "summary" && (() => {
+            const statusCounts = lists.map((l) => ({
+              label: l,
+              count: activeCards.filter((c) => c.list === l).length,
+              color: listTheme(l).color,
+            }));
 
-              <div className="rounded-[4px] border border-[#DFE1E6] bg-white p-5">
-                <h2 className="text-sm font-semibold text-[#172B4D]">Tasks by List</h2>
-                <div className="mt-4 space-y-2.5">
-                  {lists.map((l) => {
-                    const total = board.cards.filter((c) => !c.archived).length || 1;
-                    const count = board.cards.filter((c) => !c.archived && c.list === l).length;
-                    const pct = Math.round((count / total) * 100);
+            const priorityCounts = (["Urgent", "High", "Medium", "Low"] as const).map((p) => ({
+              label: p,
+              count: activeCards.filter((c) => (c.priority || "Medium") === p).length,
+              color: PRIORITY[p].color,
+            }));
+            const inProgressList =
+              lists.find((l) => l.toLowerCase() === "in progress") || lists[1] || lists[0];
+            const inProgressCount = activeCards.filter((c) => c.list === inProgressList).length;
+
+            return (
+              <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <StatCard icon={<Layers size={16} />} label="Active issues" value={activeCards.length} />
+                  <StatCard icon={<Clock size={16} />} label="In progress" value={inProgressCount} />
+                  <StatCard icon={<CheckCircle2 size={16} />} label="Completed" value={doneCount} />
+                  <StatCard
+                    icon={<AlarmClock size={16} />}
+                    label="Overdue"
+                    value={filterCounts.overdue}
+                    color={filterCounts.overdue > 0 ? "#C9372C" : undefined}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                  {/* Pie Chart: Issues by status */}
+                  {(() => {
+                    const total = activeCards.length;
+                    let acc = 0;
+                    const stops = statusCounts
+                      .filter((s) => s.count > 0)
+                      .map((s) => {
+                        const start = (acc / (total || 1)) * 360;
+                        acc += s.count;
+                        const end = (acc / (total || 1)) * 360;
+                        return `${s.color} ${start}deg ${end}deg`;
+                      });
+                    const bg =
+                      total > 0 && stops.length > 0
+                        ? `conic-gradient(${stops.join(", ")})`
+                        : "#F4F4F5";
+
                     return (
-                      <div key={l} className="space-y-1">
-                        <div className="flex justify-between text-xs">
-                          <span className="font-medium text-[#172B4D]">{l}</span>
-                          <span className="text-[#5E6C84]">
-                            {count} ({pct}%)
+                      <Panel>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <IconBadge>
+                              <ChartColumn size={16} />
+                            </IconBadge>
+                            <h2 className="text-sm font-semibold text-[#09090B]">Issues by status</h2>
+                          </div>
+                          <span className="text-xs tabular-nums text-[#71717A]">
+                            Total {total}
                           </span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-[#F4F5F7]">
-                          <div
-                            className="h-full rounded-full bg-[#0052CC]"
-                            style={{ width: `${pct}%` }}
-                          />
+
+                        <div className="mt-6 flex flex-col items-center gap-6 sm:flex-row">
+                          <div className="relative h-40 w-40 shrink-0 rounded-full" style={{ background: bg }}>
+                            <div className="absolute inset-7 flex flex-col items-center justify-center rounded-full bg-white shadow-2xs">
+                              <span className="text-2xl font-semibold tabular-nums text-[#09090B]">
+                                {total}
+                              </span>
+                              <span className="text-[11px] text-[#71717A]">issues</span>
+                            </div>
+                          </div>
+
+                          <div className="w-full flex-1 space-y-2.5">
+                            {statusCounts.map((s) => {
+                              const pct = Math.round((s.count / (total || 1)) * 100);
+                              return (
+                                <div key={s.label} className="flex items-center justify-between text-xs">
+                                  <span className="flex items-center gap-2 font-medium text-[#09090B]">
+                                    <span
+                                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                      style={{ background: s.color }}
+                                    />
+                                    {s.label}
+                                  </span>
+                                  <span className="tabular-nums text-[#52525B]">
+                                    <strong className="font-semibold text-[#09090B]">{s.count}</strong>{" "}
+                                    <span className="text-[#71717A]">({pct}%)</span>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
-                      </div>
+                      </Panel>
                     );
-                  })}
+                  })()}
+
+                  {/* Pie Chart: Issues by priority */}
+                  {(() => {
+                    const total = activeCards.length;
+                    let acc = 0;
+                    const stops = priorityCounts
+                      .filter((p) => p.count > 0)
+                      .map((p) => {
+                        const start = (acc / (total || 1)) * 360;
+                        acc += p.count;
+                        const end = (acc / (total || 1)) * 360;
+                        return `${p.color} ${start}deg ${end}deg`;
+                      });
+                    const bg =
+                      total > 0 && stops.length > 0
+                        ? `conic-gradient(${stops.join(", ")})`
+                        : "#F4F4F5";
+
+                    return (
+                      <Panel>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <IconBadge>
+                              <TrendingUp size={16} />
+                            </IconBadge>
+                            <h2 className="text-sm font-semibold text-[#09090B]">Issues by priority</h2>
+                          </div>
+                          <span className="text-xs tabular-nums text-[#71717A]">
+                            Total {total}
+                          </span>
+                        </div>
+
+                        <div className="mt-6 flex flex-col items-center gap-6 sm:flex-row">
+                          <div className="relative h-40 w-40 shrink-0 rounded-full" style={{ background: bg }}>
+                            <div className="absolute inset-7 flex flex-col items-center justify-center rounded-full bg-white shadow-2xs">
+                              <span className="text-2xl font-semibold tabular-nums text-[#09090B]">
+                                {total}
+                              </span>
+                              <span className="text-[11px] text-[#71717A]">issues</span>
+                            </div>
+                          </div>
+
+                          <div className="w-full flex-1 space-y-2.5">
+                            {priorityCounts.map((p) => {
+                              const pct = Math.round((p.count / (total || 1)) * 100);
+                              return (
+                                <div key={p.label} className="flex items-center justify-between text-xs">
+                                  <span className="flex items-center gap-2 font-medium text-[#09090B]">
+                                    <span
+                                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                      style={{ background: p.color }}
+                                    />
+                                    <PriorityIcon priority={p.label} size={13} />
+                                    {p.label}
+                                  </span>
+                                  <span className="tabular-nums text-[#52525B]">
+                                    <strong className="font-semibold text-[#09090B]">{p.count}</strong>{" "}
+                                    <span className="text-[#71717A]">({pct}%)</span>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </Panel>
+                    );
+                  })()}
                 </div>
-              </div>
-            </div>
-          )}
+              </motion.div>
+            );
+          })()}
         </main>
       </div>
 
-      {/* Create Task Modal (+ Create button) */}
-      {showCreateModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#091E42]/50 p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowCreateModal(false);
-          }}
-        >
-          <form
-            onSubmit={(e) => handleCreateCard(e, createList)}
-            className="w-full max-w-lg space-y-4 rounded-[4px] border border-[#DFE1E6] bg-white p-6 shadow-2xl"
+      {/* ============================ CREATE MODAL ============================ */}
+      <AnimatePresence>
+        {showCreateModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-[#091E42]/55 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowCreateModal(false);
+            }}
           >
-            <div className="flex items-center justify-between border-b border-[#DFE1E6] pb-3">
-              <h2 className="text-base font-semibold text-[#172B4D]">Create issue</h2>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="cursor-pointer text-xs text-[#5E6C84] hover:text-[#172B4D]"
-              >
-                Close
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#42526E]">Status / List</label>
-                <select
-                  value={createList}
-                  onChange={(e) => setCreateList(e.target.value)}
-                  className="w-full rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-1.5 text-xs text-[#172B4D]"
+            <motion.form
+              initial={{ opacity: 0, y: 24, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.98 }}
+              transition={{ type: "spring", stiffness: 420, damping: 34 }}
+              onSubmit={(e) => handleCreateCard(e, createList)}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="create-issue-title"
+              className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-[#E4E4E7] px-6 py-4">
+                <div className="flex items-center gap-2.5">
+                  <IconBadge color="#18181B" soft="#F4F4F5">
+                    <Plus size={18} />
+                  </IconBadge>
+                  <h2 id="create-issue-title" className="text-lg font-bold text-[#09090B]">
+                    Create issue
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  aria-label="Close"
+                  className="cursor-pointer rounded-lg p-2 text-[#52525B] transition hover:bg-[#F4F4F5]"
                 >
-                  {lists.map((l) => (
-                    <option key={l} value={l}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
+                  <X size={20} />
+                </button>
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#42526E]">Priority</label>
-                <select
-                  value={newPriority}
-                  onChange={(e) =>
-                    setNewPriority(e.target.value as "Low" | "Medium" | "High" | "Urgent")
-                  }
-                  className="w-full rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-1.5 text-xs text-[#172B4D]"
-                >
-                  <option value="Low">Low</option>
-                  <option value="Medium">Medium</option>
-                  <option value="High">High</option>
-                  <option value="Urgent">Urgent</option>
-                </select>
+
+              <div className="space-y-5 px-6 py-5">
+                <Field label="Summary" required>
+                  <input
+                    type="text"
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="What needs to be done?"
+                    required
+                    autoFocus
+                    className={`${inputClass} text-base`}
+                  />
+                </Field>
+
+                <Field label="Description">
+                  <textarea
+                    value={newDesc}
+                    onChange={(e) => setNewDesc(e.target.value)}
+                    rows={4}
+                    placeholder="Add more details, links or acceptance criteria…"
+                    className={`${inputClass} resize-y`}
+                  />
+                </Field>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Status">
+                    <select value={createList} onChange={(e) => setCreateList(e.target.value)} className={inputClass}>
+                      {lists.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Assignee">
+                    <select value={newAssigneeId} onChange={(e) => setNewAssigneeId(e.target.value)} className={inputClass}>
+                      <option value="">Unassigned</option>
+                      {assignableUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.role === "admin" ? "Team" : "Client"})
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+
+                <Field label="Priority">
+                  <div className="grid grid-cols-4 gap-2">
+                    {(["Low", "Medium", "High", "Urgent"] as const).map((p) => {
+                      const meta = PRIORITY[p];
+                      const active = newPriority === p;
+                      return (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setNewPriority(p)}
+                          aria-pressed={active}
+                          className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border-2 px-2 py-2 text-sm font-semibold transition"
+                          style={
+                            active
+                              ? { borderColor: meta.color, background: meta.soft, color: meta.color }
+                              : { borderColor: UI.line, color: UI.ink2 }
+                          }
+                        >
+                          <meta.Icon size={16} strokeWidth={2.75} style={{ color: meta.color }} />
+                          {p}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Field>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field label="Due date">
+                    <input
+                      type="date"
+                      value={newDueDate}
+                      onChange={(e) => setNewDueDate(e.target.value)}
+                      className={inputClass}
+                    />
+                  </Field>
+                  <Field label="Milestone name">
+                    <input
+                      type="text"
+                      value={newDueLabel}
+                      onChange={(e) => setNewDueLabel(e.target.value)}
+                      placeholder="e.g. UAT, Launch"
+                      className={inputClass}
+                    />
+                  </Field>
+                </div>
+
+                {isAdmin && (
+                  <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border-2 border-[#E4E4E7] px-4 py-3 transition hover:bg-[#FAFAFA]">
+                    <span>
+                      <span className="block text-sm font-semibold text-[#09090B]">Client can edit</span>
+                      <span className="block text-xs text-[#71717A]">
+                        Turn off to lock this issue for the client.
+                      </span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={newClientEditable}
+                      onChange={(e) => setNewClientEditable(e.target.checked)}
+                      className="h-5 w-5 cursor-pointer accent-[#18181B]"
+                    />
+                  </label>
+                )}
               </div>
-            </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[#42526E]">Summary *</label>
-              <input
-                type="text"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="What needs to be done?"
-                required
-                className="w-full rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-1.5 text-sm text-[#172B4D] outline-none focus:border-[#4C9AFF] focus:bg-white"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[#42526E]">Description</label>
-              <textarea
-                value={newDesc}
-                onChange={(e) => setNewDesc(e.target.value)}
-                rows={3}
-                placeholder="Add details..."
-                className="w-full rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-1.5 text-sm text-[#172B4D] outline-none focus:border-[#4C9AFF] focus:bg-white"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#42526E]">Due Date</label>
-                <input
-                  type="date"
-                  value={newDueDate}
-                  onChange={(e) => setNewDueDate(e.target.value)}
-                  className="w-full rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-1.5 text-xs text-[#172B4D]"
-                />
+              <div className="sticky bottom-0 flex items-center justify-between gap-2 border-t border-[#E4E4E7] bg-white px-6 py-4">
+                <span className="hidden text-xs text-[#71717A] sm:inline">
+                  Tip: press <kbd className="rounded border border-[#E4E4E7] px-1 font-semibold">C</kbd> anywhere to create
+                </span>
+                <div className="ml-auto flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateModal(false)}
+                    className="cursor-pointer rounded-lg px-4 py-2.5 text-sm font-semibold text-[#52525B] transition hover:bg-[#F4F4F5]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving || !newTitle.trim()}
+                    className="cursor-pointer rounded-lg bg-[#18181B] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {saving ? "Creating…" : "Create issue"}
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-[#42526E]">Due Date Name</label>
-                <input
-                  type="text"
-                  value={newDueLabel}
-                  onChange={(e) => setNewDueLabel(e.target.value)}
-                  placeholder="e.g. Milestone, UAT, Launch"
-                  className="w-full rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-1.5 text-xs text-[#172B4D]"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-medium text-[#42526E]">Assignee</label>
-              <select
-                value={newAssigneeId}
-                onChange={(e) => setNewAssigneeId(e.target.value)}
-                className="w-full rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-1.5 text-xs text-[#172B4D]"
-              >
-                <option value="">Unassigned</option>
-                {assignableUsers.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.role === "admin" ? "Team" : "Client"})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {isAdmin && (
-              <label className="flex cursor-pointer items-center gap-2 rounded-[3px] border border-[#DFE1E6] bg-[#FAFBFC] px-2.5 py-2 text-xs text-[#172B4D]">
-                <input
-                  type="checkbox"
-                  checked={newClientEditable}
-                  onChange={(e) => setNewClientEditable(e.target.checked)}
-                />
-                <span>Allow client to modify this task</span>
-              </label>
-            )}
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="cursor-pointer rounded-[3px] border border-[#DFE1E6] px-4 py-1.5 text-xs text-[#42526E]"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving || !newTitle.trim()}
-                className="cursor-pointer rounded-[3px] bg-[#0052CC] px-4 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-              >
-                {saving ? "Creating..." : "Create"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {selectedCard && view !== "issues" && (
         <CardDetailModal
@@ -1511,6 +2298,24 @@ export default function ClientBoardPage() {
           onMutate={mutateCard}
         />
       )}
+
+      {/* Saving toast */}
+      <AnimatePresence>
+        {saving && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 20 }}
+            className="pointer-events-none fixed inset-x-0 bottom-5 z-[60] flex justify-center"
+            role="status"
+          >
+            <span className="flex items-center gap-2.5 rounded-full bg-[#09090B] px-4 py-2.5 text-sm font-medium text-white shadow-xl">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+              Saving changes…
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

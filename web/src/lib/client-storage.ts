@@ -12,6 +12,8 @@ export interface CardComment {
   authorRole: "admin" | "client";
   body: string;
   createdAt: string;
+  /** Set on replies: the id of the top-level comment this reply belongs to. */
+  parentId?: string | null;
 }
 
 export interface CardHistory {
@@ -82,7 +84,19 @@ export interface StoredUser {
   passwordHash: string;
   active: boolean;
   createdAt: string;
+  notifications?: NotificationPrefs;
+  telegramChatId?: string | null;
+  telegramUsername?: string | null;
+  telegramLinkCode?: string | null;
+  telegramLinkExpires?: string | null;
 }
+
+export interface NotificationPrefs {
+  email: boolean;
+  telegram: boolean;
+}
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = { email: true, telegram: true };
 
 export interface AssignableUser {
   id: string;
@@ -247,4 +261,59 @@ export async function updateBoardWithRetry(
   const conflictErr = new Error("Concurrent update conflict, please retry") as Error & { status?: number };
   conflictErr.status = 409;
   throw conflictErr;
+}
+
+// ---------------------------------------------------------------------------
+// Notification settings
+// ---------------------------------------------------------------------------
+
+export async function getUserById(id: string): Promise<StoredUser | null> {
+  const { users } = await getCollections();
+  return users.findOne({ id }, { projection: { _id: 0 } });
+}
+
+/** Active users matching the given ids, plus every active admin when includeAdmins is set. */
+export async function listNotificationUsers(
+  ids: string[],
+  includeAdmins: boolean
+): Promise<StoredUser[]> {
+  const { users } = await getCollections();
+  const or: Record<string, unknown>[] = [];
+  if (ids.length > 0) or.push({ id: { $in: ids } });
+  if (includeAdmins) or.push({ role: "admin" });
+  if (or.length === 0) return [];
+  return users
+    .find({ active: { $ne: false }, $or: or }, { projection: { _id: 0, salt: 0, passwordHash: 0 } })
+    .toArray();
+}
+
+export async function updateUserFields(
+  id: string,
+  set: Partial<StoredUser>,
+  unset: (keyof StoredUser)[] = []
+): Promise<void> {
+  const { users } = await getCollections();
+  const update: Record<string, unknown> = {};
+  if (Object.keys(set).length > 0) update.$set = set;
+  if (unset.length > 0) update.$unset = Object.fromEntries(unset.map((k) => [k, ""]));
+  if (Object.keys(update).length === 0) return;
+  await users.updateOne({ id }, update);
+}
+
+export async function findUserByTelegramLinkCode(code: string): Promise<StoredUser | null> {
+  const { users } = await getCollections();
+  return users.findOne(
+    { telegramLinkCode: code, telegramLinkExpires: { $gt: new Date().toISOString() } },
+    { projection: { _id: 0 } }
+  );
+}
+
+/** Disconnects a Telegram chat from whichever account it is linked to. */
+export async function unlinkTelegramChat(chatId: string): Promise<number> {
+  const { users } = await getCollections();
+  const res = await users.updateMany(
+    { telegramChatId: chatId },
+    { $unset: { telegramChatId: "", telegramUsername: "" } }
+  );
+  return res.modifiedCount;
 }

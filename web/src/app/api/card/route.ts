@@ -1,8 +1,9 @@
 import crypto from "crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { getSessionFromCookies } from "@/lib/client-auth";
 import {
   BoardCard,
+  BoardData,
   CardAssignee,
   CardHistory,
   CardWorklog,
@@ -10,6 +11,7 @@ import {
   listAssignableUsers,
   updateBoardWithRetry,
 } from "@/lib/client-storage";
+import { notifyBoardEvent, type NotifyEvent } from "@/lib/notify";
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;
@@ -49,6 +51,7 @@ async function handleCardMutation(request: Request) {
       targetList?: string;
       archived?: boolean;
       body?: string;
+      parentId?: string | null;
       timeSpentMinutes?: number;
       workDate?: string;
       note?: string;
@@ -70,6 +73,17 @@ async function handleCardMutation(request: Request) {
 
     const now = new Date().toISOString();
     let resultCard: BoardCard | null = null;
+    const origin = new URL(request.url).origin;
+    const actor = { userId: session.userId, name: session.name, role: session.role };
+    // Sends notifications once the response is on its way, so the board never waits on them.
+    const notifyAfter = (savedBoard: BoardData, card: BoardCard | null, events: NotifyEvent[]) => {
+      if (!card || events.length === 0) return;
+      after(async () => {
+        for (const event of events) {
+          await notifyBoardEvent({ event, board: savedBoard, card, actor, origin });
+        }
+      });
+    };
 
     if (action === "create") {
       const title = String(body.title || "").trim();
@@ -91,7 +105,7 @@ async function handleCardMutation(request: Request) {
         }
       }
 
-      await updateBoardWithRetry(targetBoardId, (board) => {
+      const savedBoard = await updateBoardWithRetry(targetBoardId, (board) => {
         if (!board) {
           const err = new Error("Board not found") as Error & { status?: number };
           err.status = 404;
@@ -142,17 +156,20 @@ async function handleCardMutation(request: Request) {
         return { ...board, updatedAt: now, cards: [...board.cards, newCard] };
       });
 
+      notifyAfter(savedBoard, resultCard, [{ kind: "created" }]);
       return NextResponse.json({ card: resultCard }, { status: 201 });
     }
 
     if (action === "comment") {
       const cardId = String(body.cardId || "").trim();
       const commentBody = String(body.body || "").trim();
+      const requestedParentId = body.parentId ? String(body.parentId).trim() : "";
       if (!cardId || !commentBody) {
         return NextResponse.json({ error: "cardId and comment body are required" }, { status: 400 });
       }
 
-      await updateBoardWithRetry(targetBoardId, (board) => {
+      let commentEvent: NotifyEvent | null = null;
+      const savedBoard = await updateBoardWithRetry(targetBoardId, (board) => {
         if (!board) {
           const err = new Error("Board not found") as Error & { status?: number };
           err.status = 404;
@@ -165,20 +182,38 @@ async function handleCardMutation(request: Request) {
           throw err;
         }
         const card = board.cards[idx];
+        // Replies are one level deep: replying to a reply joins the same thread.
+        let parent = requestedParentId
+          ? (card.comments || []).find((c) => c.id === requestedParentId)
+          : undefined;
+        if (requestedParentId && !parent) {
+          const err = new Error("The comment you replied to no longer exists") as Error & {
+            status?: number;
+          };
+          err.status = 404;
+          throw err;
+        }
+        if (parent?.parentId) {
+          parent = (card.comments || []).find((c) => c.id === parent?.parentId) || parent;
+        }
+        const newComment = {
+          id: makeId("cmt"),
+          authorId: session.userId,
+          authorName: session.name,
+          authorRole: session.role,
+          body: commentBody,
+          createdAt: now,
+          ...(parent ? { parentId: parent.id } : {}),
+        };
+        // A reply notifies the author of the comment being answered, not just the thread root.
+        const answered = requestedParentId
+          ? (card.comments || []).find((c) => c.id === requestedParentId)
+          : undefined;
+        commentEvent = { kind: "comment", comment: newComment, parentAuthorId: answered?.authorId ?? null };
         const updatedCard: BoardCard = {
           ...card,
           updatedAt: now,
-          comments: [
-            ...(card.comments || []),
-            {
-              id: makeId("cmt"),
-              authorId: session.userId,
-              authorName: session.name,
-              authorRole: session.role,
-              body: commentBody,
-              createdAt: now,
-            },
-          ],
+          comments: [...(card.comments || []), newComment],
           history: [
             ...(card.history || []),
             {
@@ -186,8 +221,8 @@ async function handleCardMutation(request: Request) {
               actorId: session.userId,
               actorName: session.name,
               actorRole: session.role,
-              action: "commented",
-              details: "Added a comment",
+              action: parent ? "replied" : "commented",
+              details: parent ? `Replied to ${parent.authorName}'s comment` : "Added a comment",
               timestamp: now,
             },
           ],
@@ -198,6 +233,7 @@ async function handleCardMutation(request: Request) {
         return { ...board, updatedAt: now, cards: nextCards };
       });
 
+      notifyAfter(savedBoard, resultCard, commentEvent ? [commentEvent] : []);
       return NextResponse.json({ card: resultCard });
     }
 
@@ -378,7 +414,9 @@ async function handleCardMutation(request: Request) {
         }
       }
 
-      await updateBoardWithRetry(targetBoardId, (board) => {
+      let changeEvents: NotifyEvent[] = [];
+      const savedBoard = await updateBoardWithRetry(targetBoardId, (board) => {
+        changeEvents = [];
         if (!board) {
           const err = new Error("Board not found") as Error & { status?: number };
           err.status = 404;
@@ -491,6 +529,7 @@ async function handleCardMutation(request: Request) {
           const nextId = nextAssigneeObj?.userId || null;
           if (prevId !== nextId) {
             updates.assignee = nextAssigneeObj;
+            if (nextId) changeEvents.push({ kind: "assigned" });
             historyEntries.push({
               id: makeId("hist"),
               actorId: session.userId,
@@ -513,6 +552,7 @@ async function handleCardMutation(request: Request) {
         const listChanged = targetList !== card.list;
         if (listChanged) {
           updates.list = targetList;
+          changeEvents.push({ kind: "moved", from: card.list, to: targetList });
           historyEntries.push({
             id: makeId("hist"),
             actorId: session.userId,
@@ -575,6 +615,7 @@ async function handleCardMutation(request: Request) {
         return { ...board, updatedAt: now, cards: nextCards };
       });
 
+      notifyAfter(savedBoard, resultCard, changeEvents);
       return NextResponse.json({ card: resultCard });
     }
 
