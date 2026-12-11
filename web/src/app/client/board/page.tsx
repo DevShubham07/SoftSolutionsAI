@@ -1401,6 +1401,7 @@ export default function ClientBoardPage() {
                     icon={<Layers size={16} />}
                     label="Total tasks"
                     value={dashTotal}
+                    color="#2563EB"
                     onClick={
                       hasBoard
                         ? () => {
@@ -1415,19 +1416,21 @@ export default function ClientBoardPage() {
                     icon={<Clock size={16} />}
                     label="In progress"
                     value={dashInProgress}
+                    color="#D97706"
                     onClick={hasBoard ? () => setView("kanban") : undefined}
                   />
                   <StatCard
                     icon={<CheckCircle2 size={16} />}
                     label="Completed"
                     value={dashDone}
+                    color="#16A34A"
                     onClick={hasBoard ? () => setView("kanban") : undefined}
                   />
                   <StatCard
                     icon={<AlarmClock size={16} />}
                     label="Overdue"
                     value={dashOverdue}
-                    color={dashOverdue > 0 ? "#C9372C" : undefined}
+                    color="#DC2626"
                     onClick={
                       hasBoard
                         ? () => {
@@ -2322,14 +2325,14 @@ export default function ClientBoardPage() {
             return (
               <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
                 <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <StatCard icon={<Layers size={16} />} label="Active issues" value={activeCards.length} />
-                  <StatCard icon={<Clock size={16} />} label="In progress" value={inProgressCount} />
-                  <StatCard icon={<CheckCircle2 size={16} />} label="Completed" value={doneCount} />
+                  <StatCard icon={<Layers size={16} />} label="Active issues" value={activeCards.length} color="#2563EB" />
+                  <StatCard icon={<Clock size={16} />} label="In progress" value={inProgressCount} color="#D97706" />
+                  <StatCard icon={<CheckCircle2 size={16} />} label="Completed" value={doneCount} color="#16A34A" />
                   <StatCard
                     icon={<AlarmClock size={16} />}
                     label="Overdue"
                     value={filterCounts.overdue}
-                    color={filterCounts.overdue > 0 ? "#C9372C" : undefined}
+                    color="#DC2626"
                   />
                 </div>
 

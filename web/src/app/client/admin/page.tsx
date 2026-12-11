@@ -814,6 +814,7 @@ export default function AdminPanelPage() {
                   icon={<Layers size={16} />}
                   label="Total issues"
                   value={totalTasks}
+                  color="#2563EB"
                   onClick={() => {
                     setFilterBoard("all");
                     setFilterStatus("all");
@@ -826,6 +827,7 @@ export default function AdminPanelPage() {
                   icon={<CheckCircle2 size={16} />}
                   label="Completed"
                   value={completedTasks}
+                  color="#16A34A"
                   onClick={() => {
                     setFilterBoard("all");
                     setFilterAssignee("all");
@@ -838,7 +840,7 @@ export default function AdminPanelPage() {
                   icon={<AlarmClock size={16} />}
                   label="Overdue"
                   value={overdueTasks}
-                  color={overdueTasks > 0 ? "#C9372C" : undefined}
+                  color="#DC2626"
                   onClick={() => {
                     setFilterBoard("all");
                     setFilterStatus("all");
@@ -851,6 +853,7 @@ export default function AdminPanelPage() {
                   icon={<Building2 size={16} />}
                   label="Client projects"
                   value={totalProjects}
+                  color="#7C3AED"
                   onClick={() => selectTab("projects")}
                 />
               </div>
@@ -878,19 +881,19 @@ export default function AdminPanelPage() {
                         key={f.id}
                         type="button"
                         onClick={() => setAttentionFilter(f.id)}
-                        className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${attentionFilter === f.id ? "text-white" : "bg-[#F4F4F5] text-[#52525B] hover:bg-[#E4E4E7]"
+                        className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors ${attentionFilter === f.id ? "font-semibold text-[#09090B]" : "bg-[#FAFAFA] font-medium text-[#52525B] hover:bg-[#F4F4F5]"
                           }`}
                       >
                         {attentionFilter === f.id && (
                           <motion.span
                             layoutId="attention-pill"
                             transition={SPRING}
-                            className="absolute inset-0 rounded-full bg-[#09090B]"
+                            className="absolute inset-0 rounded-full bg-[#E4E4E7]"
                           />
                         )}
                         <span className="relative">{f.label}</span>
                         <span
-                          className={`relative rounded-full px-1.5 text-xs font-bold ${attentionFilter === f.id ? "bg-white/20" : f.n > 0 ? "bg-white text-[#09090B]" : "text-[#A1A1AA]"
+                          className={`relative rounded-full px-1.5 text-[11px] font-medium tabular-nums ${attentionFilter === f.id ? "bg-white text-[#09090B]" : f.n > 0 ? "text-[#52525B]" : "text-[#A1A1AA]"
                             }`}
                         >
                           {f.n}
@@ -940,8 +943,8 @@ export default function AdminPanelPage() {
                                 </span>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-2">
-                                    <span className="shrink-0 text-xs font-semibold text-[#71717A]">{t.ticketKey}</span>
-                                    <span className="truncate text-sm font-semibold text-[#09090B]">{t.title}</span>
+                                    <span className="shrink-0 font-mono text-[11px] font-medium text-[#71717A]">{t.ticketKey}</span>
+                                    <span className="truncate text-[13px] font-medium text-[#09090B]">{t.title}</span>
                                   </div>
                                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                     <span className="inline-flex items-center gap-1 text-xs text-[#71717A]">
@@ -1016,7 +1019,7 @@ export default function AdminPanelPage() {
                         .filter((g) => g.items.length > 0)
                         .map((g) => (
                           <div key={g.id}>
-                            <p className="mb-1 flex items-center gap-2 px-1 text-xs font-bold uppercase tracking-wider" style={{ color: g.color }}>
+                            <p className="mb-1 flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider" style={{ color: g.color }}>
                               <span className="h-2 w-2 rounded-full" style={{ background: g.color }} />
                               {g.label}
                               <span className="text-[#A1A1AA]">{g.items.length}</span>
@@ -1033,15 +1036,15 @@ export default function AdminPanelPage() {
                                     className="flex w-11 shrink-0 flex-col items-center rounded-md border py-0.5 leading-tight"
                                     style={{ borderColor: g.id === "overdue" ? "#F87168" : "#E4E4E7" }}
                                   >
-                                    <span className="text-[10px] font-bold uppercase" style={{ color: g.color }}>
+                                    <span className="text-[10px] font-semibold uppercase" style={{ color: g.color }}>
                                       {monthShort(t.dueDate as string)}
                                     </span>
-                                    <span className="text-base font-bold text-[#09090B]">{dayNum(t.dueDate as string)}</span>
+                                    <span className="text-sm font-semibold tabular-nums text-[#09090B]">{dayNum(t.dueDate as string)}</span>
                                   </div>
                                   <div className="min-w-0 flex-1">
-                                    <p className="truncate text-sm font-semibold text-[#09090B]">{t.title}</p>
+                                    <p className="truncate text-[13px] font-medium text-[#09090B]">{t.title}</p>
                                     <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#71717A]">
-                                      <span className="font-semibold">{t.ticketKey}</span>
+                                      <span className="font-mono text-[11px] font-medium">{t.ticketKey}</span>
                                       <span className="h-1.5 w-1.5 rounded-full" style={{ background: avatarColor(t.clientName) }} />
                                       {t.clientName}
                                       {t.dueLabel && <span className="font-medium text-[#52525B]">· {t.dueLabel}</span>}
@@ -1109,7 +1112,7 @@ export default function AdminPanelPage() {
                       <div className="space-y-5">
                         {feedDays.map((day) => (
                           <div key={day.key}>
-                            <p className="sticky top-0 z-10 mb-2 bg-white py-1 text-xs font-bold uppercase tracking-wider text-[#71717A]">
+                            <p className="sticky top-0 z-10 mb-2 bg-white py-1 text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
                               {day.label}
                             </p>
                             <ol className="relative space-y-3 before:absolute before:top-2 before:bottom-2 before:left-[15px] before:w-px before:bg-[#E4E4E7]">
@@ -1126,10 +1129,10 @@ export default function AdminPanelPage() {
                                     onClick={() => openTicket(item.ticket, item.kind === "comment" ? item.id : undefined)}
                                     className="min-w-0 flex-1 cursor-pointer rounded-lg px-2 py-1 text-left transition hover:bg-[#FAFAFA]"
                                   >
-                                    <p className="text-sm text-[#52525B]">
-                                      <span className="font-semibold text-[#09090B]">{item.actorName}</span>
+                                    <p className="text-[13px] text-[#52525B]">
+                                      <span className="font-medium text-[#09090B]">{item.actorName}</span>
                                       {item.actorRole === "client" && (
-                                        <span className="ml-1.5 rounded bg-[#F4F4F5] px-1.5 py-0.5 text-[11px] font-semibold text-[#3F3F46]">
+                                        <span className="ml-1.5 rounded bg-[#F4F4F5] px-1.5 py-0.5 text-[10px] font-medium text-[#52525B]">
                                           Client
                                         </span>
                                       )}{" "}
@@ -1138,15 +1141,15 @@ export default function AdminPanelPage() {
                                           ? "replied on"
                                           : "commented on"
                                         : "updated"}{" "}
-                                      <span className="font-semibold text-[#18181B]">{item.ticket.ticketKey}</span>{" "}
+                                      <span className="font-mono text-[11px] font-medium text-[#18181B]">{item.ticket.ticketKey}</span>{" "}
                                       <span className="text-[#09090B]">{item.ticket.title}</span>
                                     </p>
                                     {item.kind === "comment" ? (
-                                      <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-sm text-[#09090B]">
+                                      <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-[13px] text-[#09090B]">
                                         {item.text}
                                       </p>
                                     ) : (
-                                      <p className="mt-0.5 text-sm text-[#52525B]">{item.text}</p>
+                                      <p className="mt-0.5 text-xs text-[#52525B]">{item.text}</p>
                                     )}
                                     <p className="mt-1 flex items-center gap-1.5 text-xs text-[#71717A]">
                                       <span className="h-1.5 w-1.5 rounded-full" style={{ background: avatarColor(item.ticket.clientName) }} />

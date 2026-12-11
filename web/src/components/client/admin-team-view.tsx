@@ -169,10 +169,10 @@ export function AdminTeamView({
     <div className="space-y-5">
       {/* KPI strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard icon={<Users size={16} />} label="Total users" value={users.length} />
-        <StatCard icon={<ShieldCheck size={16} />} label="Admins" value={adminCount} />
-        <StatCard icon={<UserCheck size={16} />} label="Clients" value={clientCount} />
-        <StatCard icon={<FolderKanban size={16} />} label="Active accounts" value={activeCount} />
+        <StatCard icon={<Users size={16} />} label="Total users" value={users.length} color="#2563EB" />
+        <StatCard icon={<ShieldCheck size={16} />} label="Admins" value={adminCount} color="#7C3AED" />
+        <StatCard icon={<UserCheck size={16} />} label="Clients" value={clientCount} color="#D97706" />
+        <StatCard icon={<FolderKanban size={16} />} label="Active accounts" value={activeCount} color="#16A34A" />
       </div>
 
       {/* Controls */}

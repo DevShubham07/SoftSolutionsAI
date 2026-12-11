@@ -421,7 +421,7 @@ export function StatCard({
   icon,
   label,
   value,
-  color,
+  color = "#2563EB",
   onClick,
 }: {
   icon: ReactNode;
@@ -432,14 +432,14 @@ export function StatCard({
   onClick?: () => void;
 }) {
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
-  const isAlert = color === "#C9372C" && Number(value) > 0;
+  const [hovered, setHovered] = useState(false);
+  const isAlert = (color === "#C9372C" || color === "#DC2626") && Number(value) > 0;
+  const accent = color === "#C9372C" ? "#DC2626" : color === "#1F845A" ? "#16A34A" : color;
 
   const handleMouseMove = (e: MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     setSpot({ x: e.clientX - rect.left, y: e.clientY - rect.top });
   };
-
-  const spotlightColor = isAlert ? "rgba(220, 38, 38, 0.08)" : "rgba(24, 24, 27, 0.05)";
 
   const content = (
     <>
@@ -448,19 +448,14 @@ export function StatCard({
           aria-hidden
           className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
           style={{
-            background: `radial-gradient(200px circle at ${spot.x}px ${spot.y}px, ${spotlightColor}, transparent 75%)`,
+            background: `radial-gradient(210px circle at ${spot.x}px ${spot.y}px, ${accent}1A, transparent 72%)`,
           }}
         />
       )}
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 -skew-x-12 bg-gradient-to-r from-transparent via-white/70 to-transparent opacity-0 transition-all duration-700 ease-out group-hover:left-[120%] group-hover:opacity-100"
-      />
-      <span
-        aria-hidden
-        className={`pointer-events-none absolute inset-x-0 top-0 h-[2.5px] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100 ${
-          isAlert ? "bg-[#DC2626]" : "bg-[#18181B]"
-        }`}
+        className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100"
+        style={{ background: accent }}
       />
       <div className="relative min-w-0 text-left">
         <p className="text-[11px] font-medium text-[#71717A] transition-colors duration-200 group-hover:text-[#09090B]">
@@ -475,11 +470,20 @@ export function StatCard({
         </p>
       </div>
       <span
-        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#F4F4F5] bg-[#FAFAFA] transition-all duration-300 ease-out group-hover:scale-110 group-hover:-rotate-6 ${
-          isAlert
-            ? "text-[#DC2626] group-hover:border-[#DC2626] group-hover:bg-[#DC2626] group-hover:text-white group-hover:shadow-sm"
-            : "text-[#71717A] group-hover:border-[#18181B] group-hover:bg-[#18181B] group-hover:text-white group-hover:shadow-sm"
-        }`}
+        className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-all duration-300 ease-out group-hover:scale-110 group-hover:-rotate-6 group-hover:shadow-sm"
+        style={
+          hovered
+            ? {
+                background: accent,
+                borderColor: accent,
+                color: "#FFFFFF",
+              }
+            : {
+                background: "#FAFAFA",
+                borderColor: "#F4F4F5",
+                color: isAlert ? "#DC2626" : "#71717A",
+              }
+        }
         aria-hidden
       >
         {icon}
@@ -488,18 +492,29 @@ export function StatCard({
   );
 
   const cardClass =
-    "group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 transition-colors duration-200 hover:border-[#A1A1AA] hover:shadow-[0_12px_28px_-10px_rgba(9,9,11,0.14)]";
+    "group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 transition-colors duration-200";
+  const hoverStyle: CSSProperties = hovered
+    ? {
+        borderColor: `${accent}55`,
+        boxShadow: `0 12px 28px -10px ${accent}33`,
+      }
+    : {};
 
   if (onClick) {
     return (
       <motion.button
         type="button"
         onClick={onClick}
+        onMouseEnter={() => setHovered(true)}
         onMouseMove={handleMouseMove}
-        onMouseLeave={() => setSpot(null)}
+        onMouseLeave={() => {
+          setHovered(false);
+          setSpot(null);
+        }}
         whileHover={{ y: -3 }}
         whileTap={{ scale: 0.985 }}
         transition={{ type: "spring", stiffness: 420, damping: 28 }}
+        style={hoverStyle}
         className={`${cardClass} cursor-pointer`}
       >
         {content}
@@ -509,10 +524,15 @@ export function StatCard({
 
   return (
     <motion.div
+      onMouseEnter={() => setHovered(true)}
       onMouseMove={handleMouseMove}
-      onMouseLeave={() => setSpot(null)}
+      onMouseLeave={() => {
+        setHovered(false);
+        setSpot(null);
+      }}
       whileHover={{ y: -3 }}
       transition={{ type: "spring", stiffness: 420, damping: 28 }}
+      style={hoverStyle}
       className={cardClass}
     >
       {content}
