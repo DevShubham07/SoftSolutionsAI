@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Check,
   Edit3,
@@ -48,6 +49,8 @@ export function AdminTeamView({
 }: AdminTeamViewProps) {
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<"all" | "admin" | "client">("all");
+  const [teamPane, setTeamPane] = useState<"all" | "admins" | "clients" | "active" | null>(null);
+  const [paneSearch, setPaneSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminTeamUser | null>(null);
 
@@ -169,10 +172,50 @@ export function AdminTeamView({
     <div className="space-y-5">
       {/* KPI strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard icon={<Users size={16} />} label="Total users" value={users.length} color="#2563EB" />
-        <StatCard icon={<ShieldCheck size={16} />} label="Admins" value={adminCount} color="#7C3AED" />
-        <StatCard icon={<UserCheck size={16} />} label="Clients" value={clientCount} color="#D97706" />
-        <StatCard icon={<FolderKanban size={16} />} label="Active accounts" value={activeCount} color="#16A34A" />
+        <StatCard
+          icon={<Users size={16} />}
+          label="Total users"
+          value={users.length}
+          color="#2563EB"
+          active={teamPane === "all"}
+          onClick={() => {
+            setPaneSearch("");
+            setTeamPane((p) => (p === "all" ? null : "all"));
+          }}
+        />
+        <StatCard
+          icon={<ShieldCheck size={16} />}
+          label="Admins"
+          value={adminCount}
+          color="#7C3AED"
+          active={teamPane === "admins"}
+          onClick={() => {
+            setPaneSearch("");
+            setTeamPane((p) => (p === "admins" ? null : "admins"));
+          }}
+        />
+        <StatCard
+          icon={<UserCheck size={16} />}
+          label="Clients"
+          value={clientCount}
+          color="#D97706"
+          active={teamPane === "clients"}
+          onClick={() => {
+            setPaneSearch("");
+            setTeamPane((p) => (p === "clients" ? null : "clients"));
+          }}
+        />
+        <StatCard
+          icon={<FolderKanban size={16} />}
+          label="Active accounts"
+          value={activeCount}
+          color="#16A34A"
+          active={teamPane === "active"}
+          onClick={() => {
+            setPaneSearch("");
+            setTeamPane((p) => (p === "active" ? null : "active"));
+          }}
+        />
       </div>
 
       {/* Controls */}
@@ -249,7 +292,11 @@ export function AdminTeamView({
                 );
                 const isActive = u.active !== false;
                 return (
-                  <tr key={u.id} className="transition-colors hover:bg-[#FAFAFA]">
+                  <tr
+                    key={u.id}
+                    onClick={() => openEdit(u)}
+                    className="cursor-pointer transition-colors hover:bg-[#FAFAFA]"
+                  >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2.5">
                         <Avatar name={u.name} size={30} />
@@ -316,7 +363,10 @@ export function AdminTeamView({
                     <td className="px-4 py-3 text-right">
                       <button
                         type="button"
-                        onClick={() => openEdit(u)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEdit(u);
+                        }}
                         className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-2.5 text-xs font-medium text-[#09090B] transition hover:bg-[#FAFAFA]"
                       >
                         <Edit3 size={12} />
@@ -331,42 +381,226 @@ export function AdminTeamView({
         </table>
       </div>
 
-      {/* Create / Edit User Modal */}
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
-          onClick={() => setModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-[#E4E4E7] px-5 py-4">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#18181B] text-white">
-                  <KeyRound size={15} />
-                </div>
-                <div>
-                  <h2 className="text-sm font-semibold text-[#09090B]">
-                    {editingUser ? `Manage ${editingUser.name}` : "Create user & assign boards"}
-                  </h2>
-                  <p className="text-xs text-[#71717A]">
-                    {editingUser
-                      ? "Update role, status, password, or accessible boards"
-                      : "Provision a new client or admin account directly"}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="rounded-lg p-1.5 text-[#71717A] hover:bg-[#F4F4F5] hover:text-[#09090B]"
-              >
-                <X size={16} />
-              </button>
-            </div>
+      {/* KPI Summary Side Pane */}
+      <AnimatePresence>
+        {teamPane !== null && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setTeamPane(null)}
+              className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px]"
+            />
+            <motion.aside
+              initial={{ opacity: 0, x: 40 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 40 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              aria-label="Team summary"
+              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-[#E4E4E7] bg-white shadow-2xl"
+            >
+              {(() => {
+                const paneMeta = {
+                  all: {
+                    title: "Total users",
+                    count: users.length,
+                    color: "#2563EB",
+                    soft: "#EFF6FF",
+                    icon: <Users size={15} />,
+                  },
+                  admins: {
+                    title: "Admins",
+                    count: adminCount,
+                    color: "#7C3AED",
+                    soft: "#F5F3FF",
+                    icon: <ShieldCheck size={15} />,
+                  },
+                  clients: {
+                    title: "Clients",
+                    count: clientCount,
+                    color: "#D97706",
+                    soft: "#FFFBEB",
+                    icon: <UserCheck size={15} />,
+                  },
+                  active: {
+                    title: "Active accounts",
+                    count: activeCount,
+                    color: "#16A34A",
+                    soft: "#F0FDF4",
+                    icon: <FolderKanban size={15} />,
+                  },
+                }[teamPane];
 
-            <form onSubmit={handleSubmit} className="max-h-[78vh] space-y-4 overflow-y-auto p-5">
+                const pq = paneSearch.trim().toLowerCase();
+                const paneUsers = users.filter((u) => {
+                  if (teamPane === "admins" && u.role !== "admin") return false;
+                  if (teamPane === "clients" && u.role === "admin") return false;
+                  if (teamPane === "active" && u.active === false) return false;
+                  if (!pq) return true;
+                  return `${u.name} ${u.email} ${u.role}`.toLowerCase().includes(pq);
+                });
+
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2 border-b border-[#E4E4E7] px-4 py-3.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                          style={{ background: paneMeta.soft, color: paneMeta.color }}
+                        >
+                          {paneMeta.icon}
+                        </span>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <h2 className="truncate text-sm font-semibold text-[#09090B]">
+                            {paneMeta.title}
+                          </h2>
+                          <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-semibold text-[#52525B] tabular-nums">
+                            {paneMeta.count}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTeamPane(null)}
+                        aria-label="Close detail pane"
+                        className="cursor-pointer rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+
+                    <div className="border-b border-[#F4F4F5] px-4 py-2.5">
+                      <label className="relative flex items-center">
+                        <Search size={13} className="pointer-events-none absolute left-2.5 text-[#71717A]" />
+                        <input
+                          type="search"
+                          value={paneSearch}
+                          onChange={(e) => setPaneSearch(e.target.value)}
+                          placeholder="Filter users…"
+                          className="h-8 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-8 pr-3 text-xs text-[#09090B] outline-none transition focus:border-[#18181B] focus:bg-white"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                      {paneUsers.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-[#71717A]">No matching users.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {paneUsers.map((u) => {
+                            const userBoards = Array.from(
+                              new Set([...(u.boardIds || []), ...(u.boardId ? [u.boardId] : [])])
+                            );
+                            const isActive = u.active !== false;
+                            return (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() => openEdit(u)}
+                                className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-[#E4E4E7] bg-white p-3 text-left transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <Avatar name={u.name} size={32} />
+                                  <div className="min-w-0">
+                                    <p className="truncate text-[13px] font-semibold text-[#09090B]">
+                                      {u.name}
+                                    </p>
+                                    <p className="truncate text-[11px] text-[#71717A]">{u.email}</p>
+                                    <p className="mt-1 text-[11px] text-[#52525B]">
+                                      {u.role === "admin"
+                                        ? "All boards"
+                                        : userBoards.length === 0
+                                          ? "No boards assigned"
+                                          : userBoards.map((bid) => boardNameMap.get(bid) || bid).join(", ")}
+                                    </p>
+                                  </div>
+                                </div>
+                                <div className="flex shrink-0 flex-col items-end gap-1">
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                      u.role === "admin"
+                                        ? "bg-[#18181B] text-white"
+                                        : "border border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B]"
+                                    }`}
+                                  >
+                                    {u.role === "admin" ? "Admin" : "Client"}
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-medium ${
+                                      isActive ? "text-emerald-700" : "text-rose-700"
+                                    }`}
+                                  >
+                                    {isActive ? "Active" : "Disabled"}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+
+      {/* Create / Manage User Side Pane */}
+      <AnimatePresence>
+        {modalOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setModalOpen(false)}
+              className="fixed inset-0 z-[60] bg-black/30 backdrop-blur-[1px]"
+            />
+            <motion.aside
+              initial={{ opacity: 0, x: 40 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 40 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              aria-label={editingUser ? `Manage ${editingUser.name}` : "Create user"}
+              className="fixed inset-y-0 right-0 z-[60] flex w-full max-w-lg flex-col border-l border-[#E4E4E7] bg-white shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-[#E4E4E7] px-5 py-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  {editingUser ? (
+                    <Avatar name={editingUser.name} size={36} />
+                  ) : (
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#18181B] text-white">
+                      <KeyRound size={16} />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-semibold text-[#09090B]">
+                      {editingUser ? editingUser.name : "Create user & assign boards"}
+                    </h2>
+                    <p className="truncate text-xs text-[#71717A]">
+                      {editingUser
+                        ? `${editingUser.email} · Manage role, status & boards`
+                        : "Provision a new client or admin account directly"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  aria-label="Close user pane"
+                  className="cursor-pointer rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5" data-lenis-prevent>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#09090B]">Full name</label>
@@ -502,36 +736,39 @@ export function AdminTeamView({
                 </p>
               )}
 
-              <div className="flex items-center justify-end gap-2 border-t border-[#F4F4F5] pt-3">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="h-9 cursor-pointer rounded-lg border border-[#E4E4E7] bg-white px-3.5 text-xs font-medium text-[#52525B] hover:bg-[#FAFAFA]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-[#27272A] disabled:opacity-60"
-                >
-                  {saving ? (
-                    <>
-                      <Loader2 size={13} className="animate-spin" /> Saving…
-                    </>
-                  ) : editingUser ? (
-                    "Save changes"
-                  ) : (
-                    <>
-                      <Plus size={13} /> Create user
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 border-t border-[#E4E4E7] px-5 py-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(false)}
+                    className="h-9 cursor-pointer rounded-lg border border-[#E4E4E7] bg-white px-3.5 text-xs font-medium text-[#52525B] hover:bg-[#FAFAFA]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-[#27272A] disabled:opacity-60"
+                  >
+                    {saving ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin" /> Saving…
+                      </>
+                    ) : editingUser ? (
+                      "Save changes"
+                    ) : (
+                      <>
+                        <Plus size={13} /> Create user
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

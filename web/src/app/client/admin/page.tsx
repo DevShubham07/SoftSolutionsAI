@@ -4,13 +4,14 @@ import {
   Activity,
   AlarmClock,
   Archive,
+  ArrowLeft,
   ArrowRight,
   BellRing,
-  Bot,
   Building2,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
+  CircleAlert,
   FolderKanban,
   GripVertical,
   History,
@@ -19,24 +20,21 @@ import {
   ListTodo,
   Lock,
   LogOut,
-  Mail,
   MessageSquare,
   Plus,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
   SquareKanban,
   Timer,
   User as UserIcon,
   UserPlus,
-  Users,
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { CardDetailModal } from "@/components/client/card-detail-modal";
+import { CardDetailPanel } from "@/components/client/card-detail-modal";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
@@ -70,7 +68,7 @@ import {
   boardHref,
   isAdminTab,
 } from "@/components/client/admin-nav";
-import type { AdminUserSummary, AssignableUser, BoardCard } from "@/lib/client-storage";
+import type { AdminUserSummary, BoardCard } from "@/lib/client-storage";
 
 interface BoardSummary {
   boardId: string;
@@ -210,6 +208,9 @@ export default function AdminPanelPage() {
   const [saving, setSaving] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [dashboardPane, setDashboardPane] = useState<"total" | "completed" | "overdue" | "projects" | null>(null);
+  const [paneProjectId, setPaneProjectId] = useState<string | null>(null);
+  const [paneSearch, setPaneSearch] = useState("");
   const [issuesView, setIssuesView] = useState<"board" | "list">("board");
   const [shareTarget, setShareTarget] = useState<{ boardId: string; clientName: string } | null>(null);
   const [showMcpModal, setShowMcpModal] = useState(false);
@@ -227,10 +228,15 @@ export default function AdminPanelPage() {
   const [kanbanBoardFilter, setKanbanBoardFilter] = useState<string>("all");
 
   // The open tab lives in the URL (?tab=…) so every admin screen can be linked to,
-  // bookmarked, and reached from the shared menu on client board pages.
+  // bookmarked, and navigated with the browser Back/Forward buttons.
   const selectTab = useCallback((tab: NavTab) => {
     setActiveTab(tab);
-    window.history.replaceState(null, "", adminTabHref(tab));
+    setDashboardPane(null);
+    setPaneProjectId(null);
+    const nextHref = adminTabHref(tab);
+    if (`${window.location.pathname}${window.location.search}` !== nextHref) {
+      window.history.pushState(null, "", nextHref);
+    }
     window.scrollTo({ top: 0 });
   }, []);
   const [addingInList, setAddingInList] = useState<string | null>(null);
@@ -249,20 +255,28 @@ export default function AdminPanelPage() {
   const [feedClientsOnly, setFeedClientsOnly] = useState(false);
   const [feedLimit, setFeedLimit] = useState(15);
 
-  const [nowDate, setNowDate] = useState<Date | null>(null);
-
-  useEffect(() => {
-    const update = () => setNowDate(new Date());
-    const init = window.setTimeout(update, 0);
-    const t = window.setInterval(update, 1000);
-    return () => {
-      window.clearTimeout(init);
-      window.clearInterval(t);
-    };
-  }, []);
-
   const [selectedTicketKey, setSelectedTicketKey] = useState<string | null>(null);
   const [highlightCommentId, setHighlightCommentId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab");
+      if (tabParam === "kanban") {
+        setActiveTab("tasks");
+        setIssuesView("board");
+      } else if (isAdminTab(tabParam)) {
+        setActiveTab(tabParam);
+      } else {
+        setActiveTab("dashboard");
+      }
+      setDashboardPane(null);
+      setPaneProjectId(null);
+      setSelectedTicketKey(null);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   const loadOverview = useCallback(async () => {
     const res = await fetch("/api/admin/overview", { credentials: "same-origin" });
@@ -680,24 +694,26 @@ export default function AdminPanelPage() {
         {/* ============================ SIDEBAR ============================ */}
         <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:border-r lg:border-b-0">
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
-            <div className="flex items-center gap-2.5 px-1 py-1">
+            <div className="mb-2 flex items-center gap-2.5 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-2.5 py-2">
               <Avatar name={data.user.name} size={32} />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-semibold text-[#09090B]">{data.user.name}</p>
-                <p className="truncate text-[11px] text-[#71717A]">
-                  Administrator · {totalProjects} {totalProjects === 1 ? "board" : "boards"}
+                <p className="truncate text-[11px] font-medium text-[#71717A]">
+                  {data.user.role === "admin" ? "Administrator" : "Client"} · {totalProjects}{" "}
+                  {totalProjects === 1 ? "board" : "boards"}
                 </p>
               </div>
             </div>
 
             {/* Mobile tabs */}
-            <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1 lg:hidden">
+            <div className="-mx-3 mt-3 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] md:mt-0 lg:hidden [&::-webkit-scrollbar]:hidden">
               {navItems.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => selectTab(item.id)}
-                  className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${activeTab === item.id ? "bg-[#18181B] text-white" : "bg-[#F4F4F5] text-[#52525B]"
+                  aria-current={activeTab === item.id ? "page" : undefined}
+                  className={`flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${activeTab === item.id ? "bg-[#18181B] text-white" : "bg-[#F4F4F5] text-[#52525B] hover:bg-[#E4E4E7]"
                     }`}
                 >
                   {item.icon}
@@ -718,7 +734,19 @@ export default function AdminPanelPage() {
               />
 
               <SidebarHeading>Overall progress</SidebarHeading>
-              <div className="rounded-xl border border-[#E4E4E7] p-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPaneSearch("");
+                  setPaneProjectId(null);
+                  setDashboardPane((p) => (p === "completed" ? null : "completed"));
+                }}
+                className={`w-full cursor-pointer rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:border-[#16A34A]/50 hover:bg-[#F0FDF4]/50 ${
+                  dashboardPane === "completed"
+                    ? "border-[#16A34A] bg-[#F0FDF4]/60"
+                    : "border-[#E4E4E7] bg-white"
+                }`}
+              >
                 <div className="flex items-baseline justify-between">
                   <span className="text-sm font-medium text-[#52525B]">Completed</span>
                   <span className="text-sm font-bold text-[#1F845A]">{completionPct}%</span>
@@ -734,7 +762,7 @@ export default function AdminPanelPage() {
                 <p className="mt-2 text-xs text-[#71717A]">
                   {completedTasks} of {totalTasks} issues done
                 </p>
-              </div>
+              </button>
             </div>
           </div>
         </aside>
@@ -762,24 +790,7 @@ export default function AdminPanelPage() {
               </AnimatePresence>
             </div>
 
-            {activeTab === "dashboard" && nowDate && (
-              <p className="text-xs font-medium tabular-nums text-[#71717A] sm:text-right">
-                {nowDate.toLocaleDateString(undefined, {
-                  weekday: "short",
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })}
-                <span className="mx-1.5 text-[#D4D4D8]">·</span>
-                <span className="text-[#52525B]">
-                  {nowDate.toLocaleTimeString(undefined, {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    second: "2-digit",
-                  })}
-                </span>
-              </p>
-            )}
+            {activeTab === "dashboard" && <LiveClock />}
           </div>
 
           <AnimatePresence>
@@ -791,8 +802,11 @@ export default function AdminPanelPage() {
                 exit={{ opacity: 0, height: 0 }}
                 className="mb-4 overflow-hidden"
               >
-                <div className="flex items-center justify-between gap-3 rounded-lg border-l-4 border-[#C9372C] bg-[#FFECEB] px-4 py-3 text-sm text-[#AE2E24]">
-                  <span className="font-medium">{errorMsg}</span>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-[#F8B4AE] bg-[#FFECEB] px-4 py-3 text-sm text-[#AE2E24]">
+                  <span className="flex items-center gap-2 font-medium">
+                    <CircleAlert size={16} className="shrink-0" aria-hidden />
+                    {errorMsg}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setErrorMsg("")}
@@ -815,12 +829,10 @@ export default function AdminPanelPage() {
                   label="Total issues"
                   value={totalTasks}
                   color="#2563EB"
+                  active={dashboardPane === "total"}
                   onClick={() => {
-                    setFilterBoard("all");
-                    setFilterStatus("all");
-                    setFilterAssignee("all");
-                    setOnlyOverdue(false);
-                    selectTab("tasks");
+                    setPaneSearch("");
+                    setDashboardPane((p) => (p === "total" ? null : "total"));
                   }}
                 />
                 <StatCard
@@ -828,12 +840,10 @@ export default function AdminPanelPage() {
                   label="Completed"
                   value={completedTasks}
                   color="#16A34A"
+                  active={dashboardPane === "completed"}
                   onClick={() => {
-                    setFilterBoard("all");
-                    setFilterAssignee("all");
-                    setOnlyOverdue(false);
-                    setFilterStatus(allStatuses.find((s) => isDoneList(s)) || "Done");
-                    selectTab("tasks");
+                    setPaneSearch("");
+                    setDashboardPane((p) => (p === "completed" ? null : "completed"));
                   }}
                 />
                 <StatCard
@@ -841,12 +851,10 @@ export default function AdminPanelPage() {
                   label="Overdue"
                   value={overdueTasks}
                   color="#DC2626"
+                  active={dashboardPane === "overdue"}
                   onClick={() => {
-                    setFilterBoard("all");
-                    setFilterStatus("all");
-                    setFilterAssignee("all");
-                    setOnlyOverdue(true);
-                    selectTab("tasks");
+                    setPaneSearch("");
+                    setDashboardPane((p) => (p === "overdue" ? null : "overdue"));
                   }}
                 />
                 <StatCard
@@ -854,7 +862,12 @@ export default function AdminPanelPage() {
                   label="Client projects"
                   value={totalProjects}
                   color="#7C3AED"
-                  onClick={() => selectTab("projects")}
+                  active={dashboardPane === "projects"}
+                  onClick={() => {
+                    setPaneSearch("");
+                    setPaneProjectId(null);
+                    setDashboardPane((p) => (p === "projects" ? null : "projects"));
+                  }}
                 />
               </div>
 
@@ -880,6 +893,7 @@ export default function AdminPanelPage() {
                       <button
                         key={f.id}
                         type="button"
+                        aria-pressed={attentionFilter === f.id}
                         onClick={() => setAttentionFilter(f.id)}
                         className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors ${attentionFilter === f.id ? "font-semibold text-[#09090B]" : "bg-[#FAFAFA] font-medium text-[#52525B] hover:bg-[#F4F4F5]"
                           }`}
@@ -903,7 +917,7 @@ export default function AdminPanelPage() {
                   </div>
 
                   <div
-                    className="mt-3 max-h-[26rem] space-y-1 overflow-y-auto overscroll-contain pr-1"
+                    className="-mx-2.5 mt-3 space-y-0.5 lg:max-h-[26rem] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
                     data-lenis-prevent
                   >
                     {shownAttention.length === 0 ? (
@@ -929,27 +943,25 @@ export default function AdminPanelPage() {
                               exit={{ opacity: 0, height: 0 }}
                               transition={{ delay: Math.min(i, 10) * 0.025 }}
                             >
-                              <div
-                                role="button"
-                                tabIndex={0}
-                                onClick={() => openTicket(t, item.lastClientCommentId)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter") openTicket(t, item.lastClientCommentId);
-                                }}
-                                className="group flex cursor-pointer items-start gap-3 rounded-lg px-2.5 py-2.5 transition hover:bg-[#FAFAFA]"
-                              >
-                                <span className="mt-0.5">
+                              {/* The whole row opens the issue; "Assign to me" sits beside it as a
+                                  sibling (not nested inside it) so both stay reachable by keyboard and touch. */}
+                              <div className="group relative flex items-start gap-3 rounded-lg px-2.5 py-2.5 transition hover:bg-[#FAFAFA]">
+                                <span className="mt-0.5 shrink-0">
                                   <PriorityIcon priority={t.priority} />
                                 </span>
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openTicket(t, item.lastClientCommentId)}
+                                    className="flex w-full min-w-0 cursor-pointer items-baseline gap-2 text-left after:absolute after:inset-0 after:rounded-lg after:content-['']"
+                                  >
                                     <span className="shrink-0 font-mono text-[11px] font-medium text-[#71717A]">{t.ticketKey}</span>
-                                    <span className="truncate text-[13px] font-medium text-[#09090B]">{t.title}</span>
-                                  </div>
-                                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                    <span className="inline-flex items-center gap-1 text-xs text-[#71717A]">
-                                      <span className="h-1.5 w-1.5 rounded-full" style={{ background: avatarColor(t.clientName) }} />
-                                      {t.clientName}
+                                    <span className="line-clamp-2 text-[13px] font-medium text-[#09090B] sm:line-clamp-1">{t.title}</span>
+                                  </button>
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                                    <span className="inline-flex min-w-0 items-center gap-1 text-xs text-[#71717A]">
+                                      <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: avatarColor(t.clientName) }} />
+                                      <span className="truncate">{t.clientName}</span>
                                     </span>
                                     {item.reasons.map((r) => (
                                       <ReasonChip key={r} reason={r} item={item} />
@@ -961,33 +973,37 @@ export default function AdminPanelPage() {
                                     </p>
                                   )}
                                 </div>
-                                <div className="flex shrink-0 items-center gap-2">
+                                <div className="relative z-[1] flex shrink-0 items-center gap-2">
                                   {canAssignMe && (
                                     <button
                                       type="button"
                                       disabled={saving}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
+                                      onClick={() =>
                                         void mutateTicket(t.boardId, {
                                           action: "assign",
                                           cardId: t.id,
                                           assigneeId: data.user.id,
-                                        });
-                                      }}
-                                      className="flex cursor-pointer items-center gap-1 rounded-md border border-[#E4E4E7] bg-white px-2 py-1 text-xs font-semibold text-[#52525B] opacity-0 transition group-hover:opacity-100 hover:border-[#18181B] hover:text-[#18181B] focus:opacity-100 disabled:opacity-50"
+                                        })
+                                      }
+                                      aria-label={`Assign ${t.ticketKey} to me`}
+                                      title="Assign to me"
+                                      className="flex h-8 w-8 cursor-pointer items-center justify-center gap-1 rounded-full border border-dashed border-[#B3B9C4] bg-white text-xs font-semibold text-[#52525B] transition hover:border-solid hover:border-[#18181B] hover:text-[#18181B] disabled:cursor-wait disabled:opacity-50 sm:h-7 sm:w-auto sm:pr-2.5 sm:pl-1.5"
                                     >
-                                      <UserPlus size={13} /> Assign to me
+                                      <UserPlus size={14} className="shrink-0" />
+                                      <span className="hidden sm:inline">Assign to me</span>
                                     </button>
                                   )}
                                   {t.assignee ? (
                                     <Avatar name={t.assignee.name} size={28} />
                                   ) : (
-                                    <span
-                                      title="Unassigned"
-                                      className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-dashed border-[#B3B9C4] text-[#A1A1AA]"
-                                    >
-                                      <UserIcon size={13} />
-                                    </span>
+                                    !canAssignMe && (
+                                      <span
+                                        title="Unassigned"
+                                        className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-dashed border-[#B3B9C4] text-[#A1A1AA]"
+                                      >
+                                        <UserIcon size={13} />
+                                      </span>
+                                    )
                                   )}
                                 </div>
                               </div>
@@ -1009,7 +1025,7 @@ export default function AdminPanelPage() {
                     count={deadlineGroups.reduce((n, g) => n + g.items.length, 0)}
                   />
                   <div
-                    className="mt-3 max-h-[29rem] space-y-4 overflow-y-auto overscroll-contain pr-1"
+                    className="-mx-2.5 mt-3 space-y-4 lg:max-h-[29rem] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
                     data-lenis-prevent
                   >
                     {deadlineGroups.every((g) => g.items.length === 0) ? (
@@ -1019,7 +1035,7 @@ export default function AdminPanelPage() {
                         .filter((g) => g.items.length > 0)
                         .map((g) => (
                           <div key={g.id}>
-                            <p className="mb-1 flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider" style={{ color: g.color }}>
+                            <p className="mb-1 flex items-center gap-2 px-2.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: g.color }}>
                               <span className="h-2 w-2 rounded-full" style={{ background: g.color }} />
                               {g.label}
                               <span className="text-[#A1A1AA]">{g.items.length}</span>
@@ -1075,35 +1091,45 @@ export default function AdminPanelPage() {
                   <div className="mt-3 flex flex-wrap items-center gap-1.5">
                     {(
                       [
-                        { id: "all", label: "All", icon: <Layers size={15} /> },
-                        { id: "comment", label: "Comments", icon: <MessageSquare size={15} /> },
-                        { id: "history", label: "Changes", icon: <History size={15} /> },
+                        { id: "all", label: "All", icon: <Layers size={13} /> },
+                        { id: "comment", label: "Comments", icon: <MessageSquare size={13} /> },
+                        { id: "history", label: "Changes", icon: <History size={13} /> },
                       ] as const
                     ).map((f) => (
                       <button
                         key={f.id}
                         type="button"
+                        aria-pressed={feedFilter === f.id}
                         onClick={() => {
                           setFeedFilter(f.id);
                           setFeedLimit(15);
                         }}
-                        className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${feedFilter === f.id ? "text-white" : "bg-[#F4F4F5] text-[#52525B] hover:bg-[#E4E4E7]"
+                        className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-1 text-xs transition-colors ${feedFilter === f.id ? "font-semibold text-[#09090B]" : "bg-[#FAFAFA] font-medium text-[#52525B] hover:bg-[#F4F4F5]"
                           }`}
                       >
                         {feedFilter === f.id && (
-                          <motion.span layoutId="feed-pill" transition={SPRING} className="absolute inset-0 rounded-full bg-[#09090B]" />
+                          <motion.span layoutId="feed-pill" transition={SPRING} className="absolute inset-0 rounded-full bg-[#E4E4E7]" />
                         )}
                         <span className="relative">{f.icon}</span>
                         <span className="relative">{f.label}</span>
                       </button>
                     ))}
-                    <ToggleChip active={feedClientsOnly} onClick={() => setFeedClientsOnly((v) => !v)} tone="purple">
-                      <Building2 size={15} /> Clients only
-                    </ToggleChip>
+                    <span className="mx-0.5 hidden h-4 w-px bg-[#E4E4E7] sm:block" aria-hidden />
+                    <button
+                      type="button"
+                      aria-pressed={feedClientsOnly}
+                      onClick={() => setFeedClientsOnly((v) => !v)}
+                      className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${feedClientsOnly
+                        ? "border-[#18181B] bg-[#F4F4F5] font-semibold text-[#09090B]"
+                        : "border-[#E4E4E7] bg-white font-medium text-[#52525B] hover:bg-[#FAFAFA]"
+                        }`}
+                    >
+                      <Building2 size={13} /> Clients only
+                    </button>
                   </div>
 
                   <div
-                    className="mt-4 max-h-[32rem] overflow-y-auto overscroll-contain pr-1"
+                    className="mt-4 lg:max-h-[32rem] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
                     data-lenis-prevent
                   >
                     {feedItems.length === 0 ? (
@@ -1112,7 +1138,7 @@ export default function AdminPanelPage() {
                       <div className="space-y-5">
                         {feedDays.map((day) => (
                           <div key={day.key}>
-                            <p className="sticky top-0 z-10 mb-2 bg-white py-1 text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                            <p className="z-10 mb-2 bg-white py-1 text-[11px] font-semibold uppercase tracking-wider text-[#71717A] lg:sticky lg:top-0">
                               {day.label}
                             </p>
                             <ol className="relative space-y-3 before:absolute before:top-2 before:bottom-2 before:left-[15px] before:w-px before:bg-[#E4E4E7]">
@@ -1400,9 +1426,25 @@ export default function AdminPanelPage() {
                         <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
                           <div className="flex min-w-0 items-center gap-2">
                             <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: theme.color }} />
-                            <h2 className="truncate text-xs font-semibold uppercase tracking-wider" style={{ color: theme.text }}>
-                              {listName}
-                            </h2>
+                            <div className="group/title relative min-w-0">
+                              <h2
+                                title={listName}
+                                className="-mx-1 truncate rounded-md px-1 py-0.5 text-xs font-semibold uppercase tracking-wider transition-colors duration-150 group-hover/title:bg-white/80"
+                                style={{ color: theme.text }}
+                              >
+                                {listName}
+                              </h2>
+                              <span
+                                role="tooltip"
+                                className="pointer-events-none absolute top-full left-0 z-30 mt-2 -translate-y-1 scale-95 whitespace-nowrap rounded-lg bg-[#18181B] px-2.5 py-1.5 text-[11px] font-medium normal-case tracking-normal text-white opacity-0 shadow-lg transition-all duration-150 ease-out group-hover/title:translate-y-0 group-hover/title:scale-100 group-hover/title:opacity-100"
+                              >
+                                <span
+                                  aria-hidden
+                                  className="absolute -top-1 left-3 h-2 w-2 rotate-45 bg-[#18181B]"
+                                />
+                                <span className="relative">{listName}</span>
+                              </span>
+                            </div>
                             <motion.span
                               key={colTickets.length}
                               initial={{ scale: 1.4 }}
@@ -1941,7 +1983,7 @@ export default function AdminPanelPage() {
                 boards={data.boards}
                 tickets={activeTickets}
                 today={today}
-                onSelectTicket={(t) => setSelectedTicketKey(`${t.boardId}::${t.id}`)}
+                onSelectTicket={(t) => setSelectedTicketKey(`${t.boardId}:${t.id}`)}
                 onJumpToIssues={(opts) => {
                   setFilterBoard(opts?.boardId || "all");
                   setFilterStatus(opts?.status || "all");
@@ -1965,27 +2007,555 @@ export default function AdminPanelPage() {
             </motion.div>
           )}
         </main>
+
+        {/* ============================ THIRD PANE (SLIDE-OVER DRAWER) ============================ */}
+        <AnimatePresence>
+          {dashboardPane !== null && (
+            <>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => setDashboardPane(null)}
+                className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px]"
+              />
+              <motion.aside
+                initial={{ opacity: 0, x: 40 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 40 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                aria-label="Dashboard details"
+                className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-[#E4E4E7] bg-white shadow-2xl"
+              >
+                {(() => {
+                  const paneMeta = {
+                    total: {
+                      title: "Total issues",
+                      count: totalTasks,
+                      color: "#2563EB",
+                      soft: "#EFF6FF",
+                      icon: <Layers size={15} />,
+                      openLabel: "Open all issues",
+                      onOpenFull: () => {
+                        setFilterBoard("all");
+                        setFilterStatus("all");
+                        setFilterAssignee("all");
+                        setOnlyOverdue(false);
+                        selectTab("tasks");
+                      },
+                    },
+                    completed: {
+                      title: "Completed issues",
+                      count: completedTasks,
+                      color: "#16A34A",
+                      soft: "#F0FDF4",
+                      icon: <CheckCircle2 size={15} />,
+                      openLabel: "Open completed",
+                      onOpenFull: () => {
+                        setFilterBoard("all");
+                        setFilterAssignee("all");
+                        setOnlyOverdue(false);
+                        setFilterStatus(allStatuses.find((s) => isDoneList(s)) || "Done");
+                        selectTab("tasks");
+                      },
+                    },
+                    overdue: {
+                      title: "Overdue issues",
+                      count: overdueTasks,
+                      color: "#DC2626",
+                      soft: "#FEF2F2",
+                      icon: <AlarmClock size={15} />,
+                      openLabel: "Open overdue",
+                      onOpenFull: () => {
+                        setFilterBoard("all");
+                        setFilterStatus("all");
+                        setFilterAssignee("all");
+                        setOnlyOverdue(true);
+                        selectTab("tasks");
+                      },
+                    },
+                    projects: {
+                      title: "Client projects",
+                      count: totalProjects,
+                      color: "#7C3AED",
+                      soft: "#F5F3FF",
+                      icon: <Building2 size={15} />,
+                      openLabel: "Open all boards",
+                      onOpenFull: () => selectTab("projects"),
+                    },
+                  }[dashboardPane];
+
+                  const selectedPaneProject =
+                    dashboardPane === "projects" && paneProjectId
+                      ? data.boards.find((b) => b.boardId === paneProjectId) || null
+                      : null;
+
+                  const pq = paneSearch.trim().toLowerCase();
+                  const paneTickets =
+                    dashboardPane === "projects"
+                      ? selectedPaneProject
+                        ? activeTickets
+                            .filter((t) => {
+                              if (t.boardId !== selectedPaneProject.boardId) return false;
+                              if (!pq) return true;
+                              return `${t.ticketKey} ${t.title} ${t.list} ${t.assignee?.name || ""}`
+                                .toLowerCase()
+                                .includes(pq);
+                            })
+                            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+                        : []
+                      : activeTickets
+                          .filter((t) => {
+                            if (dashboardPane === "completed" && !isDoneList(t.list)) return false;
+                            if (
+                              dashboardPane === "overdue" &&
+                              !(t.dueDate && t.dueDate < today && !isDoneList(t.list))
+                            ) {
+                              return false;
+                            }
+                            if (!pq) return true;
+                            return `${t.ticketKey} ${t.title} ${t.clientName} ${t.list} ${t.assignee?.name || ""}`
+                              .toLowerCase()
+                              .includes(pq);
+                          })
+                          .sort((a, b) => {
+                            if (dashboardPane === "overdue") {
+                              return (a.dueDate || "").localeCompare(b.dueDate || "");
+                            }
+                            return b.updatedAt.localeCompare(a.updatedAt);
+                          });
+
+                  const paneBoards =
+                    dashboardPane === "projects" && !selectedPaneProject
+                      ? data.boards.filter((b) =>
+                          !pq ? true : `${b.clientName} ${b.boardId}`.toLowerCase().includes(pq)
+                        )
+                      : [];
+
+                  if (selectedPaneProject) {
+                    const projPct = Math.round(
+                      (selectedPaneProject.completedCards / (selectedPaneProject.totalCards || 1)) * 100
+                    );
+                    const openCount = Math.max(
+                      0,
+                      selectedPaneProject.totalCards - selectedPaneProject.completedCards
+                    );
+                    return (
+                      <>
+                        <div className="flex items-center justify-between gap-2 border-b border-[#E4E4E7] px-4 py-3.5">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPaneProjectId(null);
+                                setPaneSearch("");
+                              }}
+                              aria-label="Back to projects"
+                              className="cursor-pointer rounded-lg p-1.5 text-[#52525B] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                            >
+                              <ArrowLeft size={16} />
+                            </button>
+                            <div className="min-w-0">
+                              <h2 className="truncate text-sm font-semibold text-[#09090B]">
+                                {selectedPaneProject.clientName}
+                              </h2>
+                              <p className="truncate font-mono text-[11px] text-[#71717A]">
+                                {selectedPaneProject.boardId}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDashboardPane(null);
+                              setPaneProjectId(null);
+                            }}
+                            aria-label="Close detail pane"
+                            className="cursor-pointer rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                          >
+                            <X size={16} />
+                          </button>
+                        </div>
+
+                        <div className="border-b border-[#F4F4F5] bg-[#FAFAFA] px-4 py-3">
+                          <div className="grid grid-cols-3 gap-2 text-center">
+                            <div className="rounded-lg border border-[#E4E4E7] bg-white px-2 py-2">
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-[#71717A]">
+                                Progress
+                              </p>
+                              <p className="mt-0.5 text-sm font-semibold text-[#16A34A] tabular-nums">
+                                {projPct}%
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-[#E4E4E7] bg-white px-2 py-2">
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-[#71717A]">
+                                Open
+                              </p>
+                              <p className="mt-0.5 text-sm font-semibold text-[#09090B] tabular-nums">
+                                {openCount}
+                              </p>
+                            </div>
+                            <div className="rounded-lg border border-[#E4E4E7] bg-white px-2 py-2">
+                              <p className="text-[10px] font-medium uppercase tracking-wider text-[#71717A]">
+                                Overdue
+                              </p>
+                              <p
+                                className={`mt-0.5 text-sm font-semibold tabular-nums ${
+                                  selectedPaneProject.overdueCards > 0
+                                    ? "text-[#DC2626]"
+                                    : "text-[#09090B]"
+                                }`}
+                              >
+                                {selectedPaneProject.overdueCards}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="mt-2.5 flex flex-wrap gap-1.5">
+                            {selectedPaneProject.lists.map((l) => {
+                              const theme = listTheme(l);
+                              const count = selectedPaneProject.statusCounts[l] || 0;
+                              return (
+                                <span
+                                  key={l}
+                                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                  style={{ background: theme.soft, color: theme.text }}
+                                >
+                                  {l}
+                                  <span className="tabular-nums opacity-75">{count}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="border-b border-[#F4F4F5] px-4 py-2.5">
+                          <label className="relative flex items-center">
+                            <Search size={13} className="pointer-events-none absolute left-2.5 text-[#71717A]" />
+                            <input
+                              type="search"
+                              value={paneSearch}
+                              onChange={(e) => setPaneSearch(e.target.value)}
+                              placeholder="Filter project issues…"
+                              className="h-8 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-8 pr-3 text-xs text-[#09090B] outline-none transition focus:border-[#18181B] focus:bg-white"
+                            />
+                          </label>
+                        </div>
+
+                        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                          {paneTickets.length === 0 ? (
+                            <p className="py-8 text-center text-xs text-[#71717A]">
+                              No issues in this project.
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {paneTickets.map((t) => {
+                                const theme = listTheme(t.list);
+                                const isOverdue = Boolean(
+                                  t.dueDate && t.dueDate < today && !isDoneList(t.list)
+                                );
+                                return (
+                                  <button
+                                    key={`${t.boardId}:${t.id}`}
+                                    type="button"
+                                    onClick={() => setSelectedTicketKey(`${t.boardId}:${t.id}`)}
+                                    className="w-full cursor-pointer rounded-xl border border-[#E4E4E7] bg-white p-3 text-left transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="font-mono text-[11px] font-semibold text-[#71717A]">
+                                        {t.ticketKey}
+                                      </span>
+                                      <span
+                                        className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                        style={{ background: theme.soft, color: theme.text }}
+                                      >
+                                        {t.list}
+                                      </span>
+                                    </div>
+                                    <p className="mt-1 line-clamp-2 text-[13px] font-medium text-[#09090B]">
+                                      {t.title}
+                                    </p>
+                                    <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#71717A]">
+                                      <span className="flex items-center gap-1.5 truncate">
+                                        <PriorityIcon priority={t.priority} />
+                                        {t.assignee ? (
+                                          <span className="truncate">{t.assignee.name}</span>
+                                        ) : (
+                                          <span>Unassigned</span>
+                                        )}
+                                      </span>
+                                      {t.dueDate && (
+                                        <span
+                                          className={`shrink-0 font-medium ${
+                                            isOverdue ? "text-[#DC2626]" : "text-[#71717A]"
+                                          }`}
+                                        >
+                                          {dueRelative(t.dueDate, today)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="border-t border-[#E4E4E7] px-4 py-2.5">
+                          <Link
+                            href={boardHref(selectedPaneProject.boardId)}
+                            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#27272A]"
+                          >
+                            Open full board <ArrowRight size={13} />
+                          </Link>
+                        </div>
+                      </>
+                    );
+                  }
+
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2 border-b border-[#E4E4E7] px-4 py-3.5">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                            style={{ background: paneMeta.soft, color: paneMeta.color }}
+                          >
+                            {paneMeta.icon}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <h2 className="truncate text-sm font-semibold text-[#09090B]">
+                                {paneMeta.title}
+                              </h2>
+                              <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-semibold text-[#52525B] tabular-nums">
+                                {paneMeta.count}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDashboardPane(null)}
+                          aria-label="Close detail pane"
+                          className="cursor-pointer rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                        >
+                          <X size={16} />
+                        </button>
+                      </div>
+
+                      <div className="border-b border-[#F4F4F5] px-4 py-2.5">
+                        <label className="relative flex items-center">
+                          <Search size={13} className="pointer-events-none absolute left-2.5 text-[#71717A]" />
+                          <input
+                            type="search"
+                            value={paneSearch}
+                            onChange={(e) => setPaneSearch(e.target.value)}
+                            placeholder={
+                              dashboardPane === "projects" ? "Filter projects…" : "Filter issues…"
+                            }
+                            className="h-8 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-8 pr-3 text-xs text-[#09090B] outline-none transition focus:border-[#18181B] focus:bg-white"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                        {dashboardPane === "projects" ? (
+                          paneBoards.length === 0 ? (
+                            <p className="py-8 text-center text-xs text-[#71717A]">No matching projects.</p>
+                          ) : (
+                            <div className="space-y-2">
+                              {paneBoards.map((b) => {
+                                const pct = Math.round((b.completedCards / (b.totalCards || 1)) * 100);
+                                return (
+                                  <div
+                                    key={b.boardId}
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={() => {
+                                      setPaneSearch("");
+                                      setPaneProjectId(b.boardId);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        setPaneSearch("");
+                                        setPaneProjectId(b.boardId);
+                                      }
+                                    }}
+                                    className="cursor-pointer rounded-xl border border-[#E4E4E7] bg-white p-3 transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <p className="truncate text-[13px] font-semibold text-[#09090B]">
+                                          {b.clientName}
+                                        </p>
+                                        <p className="truncate font-mono text-[11px] text-[#71717A]">
+                                          {b.boardId}
+                                        </p>
+                                      </div>
+                                      <Link
+                                        href={boardHref(b.boardId)}
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E4E4E7] bg-[#FAFAFA] px-2 py-1 text-[11px] font-medium text-[#09090B] transition hover:bg-[#F4F4F5]"
+                                      >
+                                        Open <ArrowRight size={11} />
+                                      </Link>
+                                    </div>
+                                    <div className="mt-2.5 flex items-center gap-2">
+                                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#F4F4F5]">
+                                        <div
+                                          className="h-full rounded-full bg-[#16A34A]"
+                                          style={{ width: `${pct}%` }}
+                                        />
+                                      </div>
+                                      <span className="text-[11px] font-semibold text-[#52525B] tabular-nums">
+                                        {pct}%
+                                      </span>
+                                    </div>
+                                    <div className="mt-2 flex items-center justify-between text-[11px] text-[#71717A]">
+                                      <span>
+                                        {b.completedCards} of {b.totalCards} done
+                                      </span>
+                                      {b.overdueCards > 0 && (
+                                        <span className="font-medium text-[#DC2626]">
+                                          {b.overdueCards} overdue
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )
+                        ) : paneTickets.length === 0 ? (
+                          <p className="py-8 text-center text-xs text-[#71717A]">No matching issues.</p>
+                        ) : (
+                          <div className="space-y-2">
+                            {paneTickets.map((t) => {
+                              const theme = listTheme(t.list);
+                              const isOverdue = Boolean(t.dueDate && t.dueDate < today && !isDoneList(t.list));
+                              return (
+                                <button
+                                  key={`${t.boardId}::${t.id}`}
+                                  type="button"
+                                  onClick={() => setSelectedTicketKey(`${t.boardId}:${t.id}`)}
+                                  className="w-full cursor-pointer rounded-xl border border-[#E4E4E7] bg-white p-3 text-left transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-mono text-[11px] font-semibold text-[#71717A]">
+                                      {t.ticketKey} · {t.clientName}
+                                    </span>
+                                    <span
+                                      className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                      style={{ background: theme.soft, color: theme.text }}
+                                    >
+                                      {t.list}
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 line-clamp-2 text-[13px] font-medium text-[#09090B]">
+                                    {t.title}
+                                  </p>
+                                  <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#71717A]">
+                                    <span className="flex items-center gap-1.5 truncate">
+                                      <PriorityIcon priority={t.priority} />
+                                      {t.assignee ? (
+                                        <span className="truncate">{t.assignee.name}</span>
+                                      ) : (
+                                        <span>Unassigned</span>
+                                      )}
+                                    </span>
+                                    {t.dueDate && (
+                                      <span
+                                        className={`shrink-0 font-medium ${
+                                          isOverdue ? "text-[#DC2626]" : "text-[#71717A]"
+                                        }`}
+                                      >
+                                        {dueRelative(t.dueDate, today)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="border-t border-[#E4E4E7] px-4 py-2.5">
+                        <button
+                          type="button"
+                          onClick={paneMeta.onOpenFull}
+                          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#27272A]"
+                        >
+                          {paneMeta.openLabel} <ArrowRight size={13} />
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
+              </motion.aside>
+            </>
+          )}
+        </AnimatePresence>
       </div>
 
-      {selectedTicket && (
-        <CardDetailModal
-          key={`${selectedTicket.boardId}:${selectedTicket.id}:${selectedTicket.updatedAt}`}
-          card={selectedTicket}
-          boardId={selectedTicket.boardId}
-          clientName={selectedTicket.clientName}
-          ticketKey={selectedTicket.ticketKey}
-          highlightCommentId={highlightCommentId}
-          lists={selectedTicket.boardLists}
-          assignableUsers={data.users}
-          userRole="admin"
-          saving={saving}
-          onClose={() => {
-            setSelectedTicketKey(null);
-            setHighlightCommentId(null);
-          }}
-          onMutate={(payload) => mutateTicket(selectedTicket.boardId, payload)}
-        />
-      )}
+      <AnimatePresence>
+        {selectedTicket && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => {
+                setSelectedTicketKey(null);
+                setHighlightCommentId(null);
+              }}
+              className="fixed inset-0 z-[60] bg-black/30 backdrop-blur-[1px]"
+            />
+            <motion.aside
+              data-lenis-prevent
+              onWheel={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                selectedTicket.ticketKey
+                  ? `${selectedTicket.ticketKey}: ${selectedTicket.title}`
+                  : selectedTicket.title
+              }
+              initial={{ opacity: 0, x: 48 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 48 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="fixed inset-y-0 right-0 z-[60] flex w-full max-w-3xl flex-col overflow-y-auto overscroll-contain border-l border-[#E4E4E7] bg-white p-5 shadow-2xl sm:p-6"
+            >
+              <CardDetailPanel
+                key={`${selectedTicket.boardId}:${selectedTicket.id}:${selectedTicket.updatedAt}`}
+                card={selectedTicket}
+                boardId={selectedTicket.boardId}
+                clientName={selectedTicket.clientName}
+                ticketKey={selectedTicket.ticketKey}
+                highlightCommentId={highlightCommentId}
+                lists={selectedTicket.boardLists}
+                assignableUsers={data.users.filter(
+                  (u) =>
+                    u.role === "admin" ||
+                    u.boardId === selectedTicket.boardId ||
+                    (u.boardIds || []).includes(selectedTicket.boardId)
+                )}
+                userRole="admin"
+                saving={saving}
+                onClose={() => {
+                  setSelectedTicketKey(null);
+                  setHighlightCommentId(null);
+                }}
+                onMutate={(payload) => mutateTicket(selectedTicket.boardId, payload)}
+              />
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
 
       {shareTarget && data?.user && (
         <BoardShareModal
@@ -2104,11 +2674,56 @@ export default function AdminPanelPage() {
 
 /* ---------------------------------------------------------------------- */
 
+/** Date and time for the dashboard header. Lives in its own component so the
+ *  ticking clock re-renders only itself, not the whole console, and it updates
+ *  once a minute: seconds are noise on a work screen. */
+function LiveClock() {
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    let interval = 0;
+    const tick = () => setNow(new Date());
+    const init = window.setTimeout(() => {
+      tick();
+      // Align to the next minute boundary, then tick every minute.
+      interval = window.setTimeout(function next() {
+        tick();
+        interval = window.setTimeout(next, 60_000 - (Date.now() % 60_000));
+      }, 60_000 - (Date.now() % 60_000));
+    }, 0);
+    return () => {
+      window.clearTimeout(init);
+      window.clearTimeout(interval);
+    };
+  }, []);
+  if (!now) return null;
+  return (
+    <p className="text-xs font-medium tabular-nums text-[#71717A] sm:text-right">
+      <time dateTime={now.toISOString()}>
+        {now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
+        <span className="mx-1.5 text-[#D4D4D8]" aria-hidden>
+          ·
+        </span>
+        <span className="text-[#52525B]">
+          {now.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+        </span>
+      </time>
+    </p>
+  );
+}
+
 function ProjectSummary({ board, compact }: { board: BoardSummary; compact?: boolean }) {
   const pct = Math.round((board.completedCards / (board.totalCards || 1)) * 100);
   const total = board.totalCards || 1;
   return (
-    <div className={compact ? "rounded-lg border border-[#E4E4E7] p-3.5 transition hover:bg-[#FAFAFA]" : ""}>
+    // Compact cards are wholly clickable: the board link stretches over the card,
+    // so the hover state no longer promises a click only the name answers.
+    <div
+      className={
+        compact
+          ? "relative rounded-lg border border-[#E4E4E7] p-3.5 transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+          : ""
+      }
+    >
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span
@@ -2121,7 +2736,7 @@ function ProjectSummary({ board, compact }: { board: BoardSummary; compact?: boo
           <div className="min-w-0">
             <Link
               href={boardHref(board.boardId)}
-              className={`block truncate font-bold text-[#09090B] transition hover:text-[#18181B] ${compact ? "text-sm" : "text-base"
+              className={`block truncate font-bold text-[#09090B] transition hover:text-[#18181B] ${compact ? "text-sm after:absolute after:inset-0 after:rounded-lg after:content-['']" : "text-base"
                 }`}
             >
               {board.clientName}

@@ -16,6 +16,7 @@ import {
   Layers,
   LayoutDashboard,
   ListTodo,
+  Lock,
   LogOut,
   MessageSquare,
   Plus,
@@ -41,7 +42,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { CardDetailModal, CardDetailPanel } from "@/components/client/card-detail-modal";
+import { CardDetailPanel } from "@/components/client/card-detail-modal";
 import {
   Avatar,
   BoardCardTile,
@@ -175,6 +176,17 @@ export default function ClientBoardPage() {
   const [dragSourceList, setDragSourceList] = useState<string | null>(null);
   const [dropTargetList, setDropTargetList] = useState<string | null>(null);
   const [dragOverCardId, setDragOverCardId] = useState<string | null>(null);
+  const [clientPane, setClientPane] = useState<
+    | "total"
+    | "in_progress"
+    | "completed"
+    | "overdue"
+    | `status:${string}`
+    | `priority:${"Urgent" | "High" | "Medium" | "Low"}`
+    | null
+  >(null);
+  const [paneSearch, setPaneSearch] = useState("");
+  const [loadError, setLoadError] = useState<{ status: number; message: string } | null>(null);
 
   const loadBoard = useCallback(
     async (boardId?: string) => {
@@ -185,6 +197,7 @@ export default function ClientBoardPage() {
         return;
       }
       if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
         if (res.status === 404) {
           const authRes = await fetch("/api/login", { credentials: "same-origin" });
           const authJson = (await authRes.json().catch(() => ({}))) as {
@@ -196,6 +209,10 @@ export default function ClientBoardPage() {
             return;
           }
         }
+        setLoadError({
+          status: res.status,
+          message: errJson.error || "We couldn't load this board.",
+        });
         setLoading(false);
         return;
       }
@@ -203,6 +220,7 @@ export default function ClientBoardPage() {
       if (!json.board) {
         setView("dashboard");
       }
+      setLoadError(null);
       setData(json);
       setLoading(false);
     },
@@ -529,20 +547,51 @@ export default function ClientBoardPage() {
   }
 
   if (!data) {
+    const isForbidden = loadError?.status === 403;
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#FAFAFA] p-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FFECEB] text-[#C9372C]">
-          <Inbox size={28} />
-        </div>
-        <p className="mt-4 text-base font-semibold text-[#09090B]">We couldn&apos;t load your board</p>
-        <p className="mt-1 text-sm text-[#71717A]">Your session may have expired. Please sign in again.</p>
-        <button
-          type="button"
-          onClick={() => router.replace("/client")}
-          className="mt-5 cursor-pointer rounded-lg bg-[#18181B] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27272A]"
+        <div
+          className={`flex h-14 w-14 items-center justify-center rounded-2xl ${
+            isForbidden ? "bg-amber-50 text-amber-700" : "bg-[#FFECEB] text-[#C9372C]"
+          }`}
         >
-          Back to sign in
-        </button>
+          {isForbidden ? <Lock size={26} /> : <Inbox size={28} />}
+        </div>
+        <p className="mt-4 text-base font-semibold text-[#09090B]">
+          {isForbidden ? "You don't have access to this board" : "We couldn't load your board"}
+        </p>
+        <p className="mt-1 max-w-sm text-sm text-[#71717A]">
+          {isForbidden
+            ? "You may have been removed from this board, or your access permissions changed."
+            : "Your session may have expired. Please sign in again."}
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          {isForbidden && (
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                setLoadError(null);
+                router.replace("/client/board");
+                void loadBoard();
+              }}
+              className="cursor-pointer rounded-lg bg-[#18181B] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27272A]"
+            >
+              Visit dashboard
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => router.replace("/client")}
+            className={`cursor-pointer rounded-lg px-5 py-2.5 text-sm font-semibold transition ${
+              isForbidden
+                ? "border border-[#E4E4E7] bg-white text-[#09090B] hover:bg-[#F4F4F5]"
+                : "bg-[#18181B] text-white shadow-sm hover:bg-[#27272A]"
+            }`}
+          >
+            Back to sign in
+          </button>
+        </div>
       </div>
     );
   }
@@ -641,8 +690,9 @@ export default function ClientBoardPage() {
   const archivedCount = board.cards.filter((c) => c.archived).length;
   const activeMobileList = lists.includes(mobileList) ? mobileList : lists[0];
   const selectedCard = board.cards.find((c) => c.id === selectedCardId) || null;
+  const openVisibleCards = visibleCards.filter((c) => c.list !== doneList);
   const activeIssue =
-    visibleCards.find((c) => c.id === activeIssueId) || visibleCards[0] || null;
+    openVisibleCards.find((c) => c.id === activeIssueId) || openVisibleCards[0] || null;
 
   const doneCount = activeCards.filter((c) => c.list === doneList).length;
   const overdueCount = filterCounts.overdue;
@@ -732,7 +782,7 @@ export default function ClientBoardPage() {
   const navItems: { id: BoardView; label: string; icon: ReactNode; count?: number }[] = [
     { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={15} /> },
     { id: "kanban", label: "Board", icon: <SquareKanban size={15} />, count: lists.length },
-    { id: "issues", label: "Issues", icon: <ListTodo size={15} />, count: visibleCards.length },
+    { id: "issues", label: "Issues", icon: <ListTodo size={15} />, count: openVisibleCards.length },
     { id: "summary", label: "Reports", icon: <ChartColumn size={15} /> },
   ];
 
@@ -1021,7 +1071,18 @@ export default function ClientBoardPage() {
                 : doneCount;
               const progPct = progTotal > 0 ? Math.round((progDone / progTotal) * 100) : 0;
               return (
-                <div className="rounded-xl border border-[#E4E4E7] p-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaneSearch("");
+                    setClientPane((p) => (p === "completed" ? null : "completed"));
+                  }}
+                  className={`w-full cursor-pointer rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:border-[#16A34A]/50 hover:bg-[#F0FDF4]/50 ${
+                    clientPane === "completed"
+                      ? "border-[#16A34A] bg-[#F0FDF4]/60"
+                      : "border-[#E4E4E7] bg-white"
+                  }`}
+                >
                   <div className="flex items-baseline justify-between">
                     <span className="text-[13px] font-medium text-[#52525B]">
                       {allClientBoards ? "All boards" : "Completed"}
@@ -1039,7 +1100,7 @@ export default function ClientBoardPage() {
                   <p className="mt-2 text-[11px] text-[#71717A]">
                     {progDone} of {progTotal} issues done
                   </p>
-                </div>
+                </button>
               );
             })()}
 
@@ -1333,11 +1394,12 @@ export default function ClientBoardPage() {
                 }));
             });
 
-            const dashTotal = combinedEntries.length;
+            const dashTotal = combinedEntries.filter((e) => !e.isDone).length;
             const dashDone = combinedEntries.filter((e) => e.isDone).length;
             const dashInProgress = combinedEntries.filter((e) => e.isInProgress).length;
             const dashOverdue = combinedEntries.filter((e) => e.isOverdue).length;
-            const dashPct = dashTotal > 0 ? Math.round((dashDone / dashTotal) * 100) : 0;
+            const dashPct =
+              combinedEntries.length > 0 ? Math.round((dashDone / combinedEntries.length) * 100) : 0;
 
             const myTasks = combinedEntries.filter((e) => e.card.assignee?.userId === user.id && !e.isDone);
             const dueTasks = combinedEntries
@@ -1402,12 +1464,12 @@ export default function ClientBoardPage() {
                     label="Total tasks"
                     value={dashTotal}
                     color="#2563EB"
+                    active={clientPane === "total"}
                     onClick={
                       hasBoard
                         ? () => {
-                            setQuickFilter("all");
-                            setAssigneeFilter([]);
-                            setView("issues");
+                            setPaneSearch("");
+                            setClientPane((p) => (p === "total" ? null : "total"));
                           }
                         : undefined
                     }
@@ -1417,25 +1479,42 @@ export default function ClientBoardPage() {
                     label="In progress"
                     value={dashInProgress}
                     color="#D97706"
-                    onClick={hasBoard ? () => setView("kanban") : undefined}
+                    active={clientPane === "in_progress"}
+                    onClick={
+                      hasBoard
+                        ? () => {
+                            setPaneSearch("");
+                            setClientPane((p) => (p === "in_progress" ? null : "in_progress"));
+                          }
+                        : undefined
+                    }
                   />
                   <StatCard
                     icon={<CheckCircle2 size={16} />}
                     label="Completed"
                     value={dashDone}
                     color="#16A34A"
-                    onClick={hasBoard ? () => setView("kanban") : undefined}
+                    active={clientPane === "completed"}
+                    onClick={
+                      hasBoard
+                        ? () => {
+                            setPaneSearch("");
+                            setClientPane((p) => (p === "completed" ? null : "completed"));
+                          }
+                        : undefined
+                    }
                   />
                   <StatCard
                     icon={<AlarmClock size={16} />}
                     label="Overdue"
                     value={dashOverdue}
                     color="#DC2626"
+                    active={clientPane === "overdue"}
                     onClick={
                       hasBoard
                         ? () => {
-                            setQuickFilter("overdue");
-                            setView("issues");
+                            setPaneSearch("");
+                            setClientPane((p) => (p === "overdue" ? null : "overdue"));
                           }
                         : undefined
                     }
@@ -1806,17 +1885,29 @@ export default function ClientBoardPage() {
                                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                                 style={{ background: theme.color }}
                               />
-                              <h2
-                                onDoubleClick={() => {
-                                  setRenamingList(listName);
-                                  setRenameValue(listName);
-                                }}
-                                title="Double-click to rename"
-                                className="cursor-text truncate text-xs font-semibold uppercase tracking-wider"
-                                style={{ color: theme.text }}
-                              >
-                                {listName}
-                              </h2>
+                              <div className="group/title relative min-w-0">
+                                <h2
+                                  onDoubleClick={() => {
+                                    setRenamingList(listName);
+                                    setRenameValue(listName);
+                                  }}
+                                  title={`${listName} · Double-click to rename`}
+                                  className="-mx-1 cursor-text truncate rounded-md px-1 py-0.5 text-xs font-semibold uppercase tracking-wider transition-colors duration-150 group-hover/title:bg-white/80"
+                                  style={{ color: theme.text }}
+                                >
+                                  {listName}
+                                </h2>
+                                <span
+                                  role="tooltip"
+                                  className="pointer-events-none absolute top-full left-0 z-30 mt-2 -translate-y-1 scale-95 whitespace-nowrap rounded-lg bg-[#18181B] px-2.5 py-1.5 text-[11px] font-medium normal-case tracking-normal text-white opacity-0 shadow-lg transition-all duration-150 ease-out group-hover/title:translate-y-0 group-hover/title:scale-100 group-hover/title:opacity-100"
+                                >
+                                  <span
+                                    aria-hidden
+                                    className="absolute -top-1 left-3 h-2 w-2 rotate-45 bg-[#18181B]"
+                                  />
+                                  <span className="relative">{listName}</span>
+                                </span>
+                              </div>
                               <motion.span
                                 key={columnCards.length}
                                 initial={{ scale: 1.4 }}
@@ -2154,9 +2245,39 @@ export default function ClientBoardPage() {
                       </div>
                     </div>
                     <div className="mt-4 grid grid-cols-3 gap-2">
-                      <MiniStat label="Open" value={activeCards.length - doneCount} />
-                      <MiniStat label="Done" value={doneCount} />
-                      <MiniStat label="Overdue" value={filterCounts.overdue} />
+                      <MiniStat
+                        label="Open"
+                        value={activeCards.length - doneCount}
+                        color="#2563EB"
+                        soft="#EFF6FF"
+                        active={clientPane === "total"}
+                        onClick={() => {
+                          setPaneSearch("");
+                          setClientPane((p) => (p === "total" ? null : "total"));
+                        }}
+                      />
+                      <MiniStat
+                        label="Done"
+                        value={doneCount}
+                        color="#16A34A"
+                        soft="#F0FDF4"
+                        active={clientPane === "completed"}
+                        onClick={() => {
+                          setPaneSearch("");
+                          setClientPane((p) => (p === "completed" ? null : "completed"));
+                        }}
+                      />
+                      <MiniStat
+                        label="Overdue"
+                        value={filterCounts.overdue}
+                        color="#DC2626"
+                        soft="#FEF2F2"
+                        active={clientPane === "overdue"}
+                        onClick={() => {
+                          setPaneSearch("");
+                          setClientPane((p) => (p === "overdue" ? null : "overdue"));
+                        }}
+                      />
                     </div>
                   </Panel>
 
@@ -2216,13 +2337,13 @@ export default function ClientBoardPage() {
             >
               <div className="max-h-[78vh] overflow-y-auto overscroll-contain rounded-xl border border-[#E4E4E7] bg-white p-2 shadow-sm lg:col-span-4" data-lenis-prevent>
                 <p className="px-2 pt-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                  {visibleCards.length} {visibleCards.length === 1 ? "issue" : "issues"}
+                  {openVisibleCards.length} {openVisibleCards.length === 1 ? "issue" : "issues"}
                 </p>
-                {visibleCards.length === 0 ? (
+                {openVisibleCards.length === 0 ? (
                   <EmptyState icon={<Search size={22} />} text="No matching issues." />
                 ) : (
                   <div className="space-y-1">
-                    {visibleCards.map((c) => {
+                    {openVisibleCards.map((c) => {
                       const isActive = activeIssue?.id === c.id;
                       const theme = listTheme(c.list);
                       return (
@@ -2313,9 +2434,10 @@ export default function ClientBoardPage() {
               color: listTheme(l).color,
             }));
 
+            const openActiveCards = activeCards.filter((c) => c.list !== doneList);
             const priorityCounts = (["Urgent", "High", "Medium", "Low"] as const).map((p) => ({
               label: p,
-              count: activeCards.filter((c) => (c.priority || "Medium") === p).length,
+              count: openActiveCards.filter((c) => (c.priority || "Medium") === p).length,
               color: PRIORITY[p].color,
             }));
             const inProgressList =
@@ -2325,14 +2447,49 @@ export default function ClientBoardPage() {
             return (
               <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
                 <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <StatCard icon={<Layers size={16} />} label="Active issues" value={activeCards.length} color="#2563EB" />
-                  <StatCard icon={<Clock size={16} />} label="In progress" value={inProgressCount} color="#D97706" />
-                  <StatCard icon={<CheckCircle2 size={16} />} label="Completed" value={doneCount} color="#16A34A" />
+                  <StatCard
+                    icon={<Layers size={16} />}
+                    label="Active issues"
+                    value={activeCards.length - doneCount}
+                    color="#2563EB"
+                    active={clientPane === "total"}
+                    onClick={() => {
+                      setPaneSearch("");
+                      setClientPane((p) => (p === "total" ? null : "total"));
+                    }}
+                  />
+                  <StatCard
+                    icon={<Clock size={16} />}
+                    label="In progress"
+                    value={inProgressCount}
+                    color="#D97706"
+                    active={clientPane === "in_progress"}
+                    onClick={() => {
+                      setPaneSearch("");
+                      setClientPane((p) => (p === "in_progress" ? null : "in_progress"));
+                    }}
+                  />
+                  <StatCard
+                    icon={<CheckCircle2 size={16} />}
+                    label="Completed"
+                    value={doneCount}
+                    color="#16A34A"
+                    active={clientPane === "completed"}
+                    onClick={() => {
+                      setPaneSearch("");
+                      setClientPane((p) => (p === "completed" ? null : "completed"));
+                    }}
+                  />
                   <StatCard
                     icon={<AlarmClock size={16} />}
                     label="Overdue"
                     value={filterCounts.overdue}
                     color="#DC2626"
+                    active={clientPane === "overdue"}
+                    onClick={() => {
+                      setPaneSearch("");
+                      setClientPane((p) => (p === "overdue" ? null : "overdue"));
+                    }}
                   />
                 </div>
 
@@ -2378,11 +2535,23 @@ export default function ClientBoardPage() {
                             </div>
                           </div>
 
-                          <div className="w-full flex-1 space-y-2.5">
+                          <div className="w-full flex-1 space-y-1.5">
                             {statusCounts.map((s) => {
                               const pct = Math.round((s.count / (total || 1)) * 100);
+                              const paneKey = `status:${s.label}` as const;
+                              const isSelected = clientPane === paneKey;
                               return (
-                                <div key={s.label} className="flex items-center justify-between text-xs">
+                                <button
+                                  key={s.label}
+                                  type="button"
+                                  onClick={() => {
+                                    setPaneSearch("");
+                                    setClientPane((prev) => (prev === paneKey ? null : paneKey));
+                                  }}
+                                  className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-xs transition hover:bg-[#F4F4F5] ${
+                                    isSelected ? "bg-[#F4F4F5] font-semibold" : ""
+                                  }`}
+                                >
                                   <span className="flex items-center gap-2 font-medium text-[#09090B]">
                                     <span
                                       className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -2394,7 +2563,7 @@ export default function ClientBoardPage() {
                                     <strong className="font-semibold text-[#09090B]">{s.count}</strong>{" "}
                                     <span className="text-[#71717A]">({pct}%)</span>
                                   </span>
-                                </div>
+                                </button>
                               );
                             })}
                           </div>
@@ -2405,7 +2574,7 @@ export default function ClientBoardPage() {
 
                   {/* Pie Chart: Issues by priority */}
                   {(() => {
-                    const total = activeCards.length;
+                    const total = openActiveCards.length;
                     let acc = 0;
                     const stops = priorityCounts
                       .filter((p) => p.count > 0)
@@ -2430,7 +2599,7 @@ export default function ClientBoardPage() {
                             <h2 className="text-sm font-semibold text-[#09090B]">Issues by priority</h2>
                           </div>
                           <span className="text-xs tabular-nums text-[#71717A]">
-                            Total {total}
+                            Open {total}
                           </span>
                         </div>
 
@@ -2440,15 +2609,27 @@ export default function ClientBoardPage() {
                               <span className="text-2xl font-semibold tabular-nums text-[#09090B]">
                                 {total}
                               </span>
-                              <span className="text-[11px] text-[#71717A]">issues</span>
+                              <span className="text-[11px] text-[#71717A]">open</span>
                             </div>
                           </div>
 
-                          <div className="w-full flex-1 space-y-2.5">
+                          <div className="w-full flex-1 space-y-1.5">
                             {priorityCounts.map((p) => {
                               const pct = Math.round((p.count / (total || 1)) * 100);
+                              const paneKey = `priority:${p.label}` as const;
+                              const isSelected = clientPane === paneKey;
                               return (
-                                <div key={p.label} className="flex items-center justify-between text-xs">
+                                <button
+                                  key={p.label}
+                                  type="button"
+                                  onClick={() => {
+                                    setPaneSearch("");
+                                    setClientPane((prev) => (prev === paneKey ? null : paneKey));
+                                  }}
+                                  className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-xs transition hover:bg-[#F4F4F5] ${
+                                    isSelected ? "bg-[#F4F4F5] font-semibold" : ""
+                                  }`}
+                                >
                                   <span className="flex items-center gap-2 font-medium text-[#09090B]">
                                     <span
                                       className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -2461,7 +2642,7 @@ export default function ClientBoardPage() {
                                     <strong className="font-semibold text-[#09090B]">{p.count}</strong>{" "}
                                     <span className="text-[#71717A]">({pct}%)</span>
                                   </span>
-                                </div>
+                                </button>
                               );
                             })}
                           </div>
@@ -2653,25 +2834,328 @@ export default function ClientBoardPage() {
         )}
       </AnimatePresence>
 
-      {selectedCard && view !== "issues" && (
-        <CardDetailModal
-          key={selectedCard.id + selectedCard.updatedAt}
-          card={selectedCard}
-          boardId={board.boardId}
-          clientName={board.clientName}
-          ticketKey={cardKeyMap.get(selectedCard.id)}
-          highlightCommentId={highlightCommentId}
-          lists={lists}
-          assignableUsers={assignableUsers}
-          userRole={user.role}
-          saving={saving}
-          onClose={() => {
-            setSelectedCardId(null);
-            setHighlightCommentId(null);
-          }}
-          onMutate={mutateCard}
-        />
-      )}
+      {/* KPI Summary Side Pane */}
+      <AnimatePresence>
+        {clientPane !== null && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setClientPane(null)}
+              className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px]"
+            />
+            <motion.aside
+              initial={{ opacity: 0, x: 40 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 40 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              aria-label="Task details"
+              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-[#E4E4E7] bg-white shadow-2xl"
+            >
+              {(() => {
+                const sourceBoards =
+                  view === "dashboard" && !isAdmin && data.allBoards && data.allBoards.length > 0
+                    ? data.allBoards
+                    : [{ boardId: board.boardId, clientName: board.clientName, lists, cards: board.cards }];
+
+                const entries = sourceBoards.flatMap((b) => {
+                  const bLists = b.lists.length ? b.lists : [...DEFAULT_LISTS];
+                  const bDoneList = bLists.find((l) => l.toLowerCase() === "done") || "Done";
+                  const bInProgList =
+                    bLists.find((l) => l.toLowerCase() === "in progress") || bLists[1] || bLists[0];
+                  const prefix =
+                    b.boardId.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase() || "TASK";
+                  return b.cards
+                    .map((c, idx) => ({ card: c, key: `${prefix}-${idx + 1}`, b }))
+                    .filter((x) => !x.card.archived)
+                    .map((x) => ({
+                      ...x,
+                      isDone: x.card.list === bDoneList,
+                      isInProgress: x.card.list === bInProgList,
+                      isOverdue: Boolean(
+                        x.card.dueDate && x.card.dueDate < today && x.card.list !== bDoneList
+                      ),
+                    }));
+                });
+
+                const statusFilterName = clientPane.startsWith("status:")
+                  ? clientPane.slice("status:".length)
+                  : null;
+                const priorityFilterName = clientPane.startsWith("priority:")
+                  ? (clientPane.slice("priority:".length) as "Urgent" | "High" | "Medium" | "Low")
+                  : null;
+
+                const filtered = entries.filter((e) => {
+                  if (clientPane === "total" && e.isDone) return false;
+                  if (clientPane === "in_progress" && !e.isInProgress) return false;
+                  if (clientPane === "completed" && !e.isDone) return false;
+                  if (clientPane === "overdue" && !e.isOverdue) return false;
+                  if (statusFilterName !== null && e.card.list !== statusFilterName) return false;
+                  if (
+                    priorityFilterName !== null &&
+                    (e.isDone || (e.card.priority || "Medium") !== priorityFilterName)
+                  ) {
+                    return false;
+                  }
+                  const pq = paneSearch.trim().toLowerCase();
+                  if (!pq) return true;
+                  return `${e.key} ${e.card.title} ${e.b.clientName} ${e.card.list} ${e.card.assignee?.name || ""}`
+                    .toLowerCase()
+                    .includes(pq);
+                });
+
+                const meta = statusFilterName
+                  ? {
+                      title: `${statusFilterName} issues`,
+                      color: listTheme(statusFilterName).text,
+                      soft: listTheme(statusFilterName).soft,
+                      icon: <ChartColumn size={15} />,
+                      openLabel:
+                        statusFilterName.toLowerCase() === "done"
+                          ? "Open Kanban board"
+                          : "Open all issues",
+                      onOpenFull: () => {
+                        setClientPane(null);
+                        setView(statusFilterName.toLowerCase() === "done" ? "kanban" : "issues");
+                      },
+                    }
+                  : priorityFilterName
+                    ? {
+                        title: `${priorityFilterName} priority`,
+                        color: PRIORITY[priorityFilterName].color,
+                        soft: PRIORITY[priorityFilterName].soft,
+                        icon: <TrendingUp size={15} />,
+                        openLabel: "Open all issues",
+                        onOpenFull: () => {
+                          setClientPane(null);
+                          setView("issues");
+                        },
+                      }
+                    : {
+                        total: {
+                          title: "Total tasks",
+                          color: "#2563EB",
+                          soft: "#EFF6FF",
+                          icon: <Layers size={15} />,
+                          openLabel: "Open all issues",
+                          onOpenFull: () => {
+                            setQuickFilter("all");
+                            setAssigneeFilter([]);
+                            setClientPane(null);
+                            setView("issues");
+                          },
+                        },
+                        in_progress: {
+                          title: "In progress",
+                          color: "#D97706",
+                          soft: "#FFFBEB",
+                          icon: <Clock size={15} />,
+                          openLabel: "Open Kanban board",
+                          onOpenFull: () => {
+                            setClientPane(null);
+                            setView("kanban");
+                          },
+                        },
+                        completed: {
+                          title: "Completed tasks",
+                          color: "#16A34A",
+                          soft: "#F0FDF4",
+                          icon: <CheckCircle2 size={15} />,
+                          openLabel: "Open Kanban board",
+                          onOpenFull: () => {
+                            setClientPane(null);
+                            setView("kanban");
+                          },
+                        },
+                        overdue: {
+                          title: "Overdue tasks",
+                          color: "#DC2626",
+                          soft: "#FEF2F2",
+                          icon: <AlarmClock size={15} />,
+                          openLabel: "Open overdue issues",
+                          onOpenFull: () => {
+                            setQuickFilter("overdue");
+                            setClientPane(null);
+                            setView("issues");
+                          },
+                        },
+                      }[clientPane as "total" | "in_progress" | "completed" | "overdue"];
+
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2 border-b border-[#E4E4E7] px-4 py-3.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                          style={{ background: meta.soft, color: meta.color }}
+                        >
+                          {meta.icon}
+                        </span>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <h2 className="truncate text-sm font-semibold text-[#09090B]">
+                            {meta.title}
+                          </h2>
+                          <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-semibold text-[#52525B] tabular-nums">
+                            {filtered.length}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setClientPane(null)}
+                        aria-label="Close detail pane"
+                        className="cursor-pointer rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+
+                    <div className="border-b border-[#F4F4F5] px-4 py-2.5">
+                      <label className="relative flex items-center">
+                        <Search size={13} className="pointer-events-none absolute left-2.5 text-[#71717A]" />
+                        <input
+                          type="search"
+                          value={paneSearch}
+                          onChange={(e) => setPaneSearch(e.target.value)}
+                          placeholder="Filter tasks…"
+                          className="h-8 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-8 pr-3 text-xs text-[#09090B] outline-none transition focus:border-[#18181B] focus:bg-white"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                      {filtered.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-[#71717A]">
+                          No matching tasks.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {filtered.map(({ card: c, key, b, isOverdue: overdue }) => {
+                            const theme = listTheme(c.list);
+                            return (
+                              <button
+                                key={`${b.boardId}:${c.id}`}
+                                type="button"
+                                onClick={() => {
+                                  if (b.boardId === board.boardId) {
+                                    setSelectedCardId(c.id);
+                                  } else {
+                                    setClientPane(null);
+                                    void (async () => {
+                                      setLoading(true);
+                                      await loadBoard(b.boardId);
+                                      setSelectedCardId(c.id);
+                                    })();
+                                  }
+                                }}
+                                className="w-full cursor-pointer rounded-xl border border-[#E4E4E7] bg-white p-3 text-left transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-[11px] font-semibold text-[#71717A]">
+                                    {key} · {b.clientName}
+                                  </span>
+                                  <span
+                                    className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                    style={{ background: theme.soft, color: theme.text }}
+                                  >
+                                    {c.list}
+                                  </span>
+                                </div>
+                                <p className="mt-1 line-clamp-2 text-[13px] font-medium text-[#09090B]">
+                                  {c.title}
+                                </p>
+                                <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#71717A]">
+                                  <span className="flex items-center gap-1.5 truncate">
+                                    <PriorityIcon priority={c.priority} />
+                                    {c.assignee ? (
+                                      <span className="truncate">{c.assignee.name}</span>
+                                    ) : (
+                                      <span>Unassigned</span>
+                                    )}
+                                  </span>
+                                  {c.dueDate && (
+                                    <span
+                                      className={`shrink-0 font-medium ${
+                                        overdue ? "text-[#DC2626]" : "text-[#71717A]"
+                                      }`}
+                                    >
+                                      {c.dueDate}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="border-t border-[#E4E4E7] px-4 py-2.5">
+                      <button
+                        type="button"
+                        onClick={meta.onOpenFull}
+                        className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#27272A]"
+                      >
+                        {meta.openLabel} <ArrowRight size={13} />
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {selectedCard && view !== "issues" && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => {
+                setSelectedCardId(null);
+                setHighlightCommentId(null);
+              }}
+              className="fixed inset-0 z-[60] bg-black/30 backdrop-blur-[1px]"
+            />
+            <motion.aside
+              data-lenis-prevent
+              onWheel={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label={selectedCard.title}
+              initial={{ opacity: 0, x: 48 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 48 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="fixed inset-y-0 right-0 z-[60] flex w-full max-w-3xl flex-col overflow-y-auto overscroll-contain border-l border-[#E4E4E7] bg-white p-5 shadow-2xl sm:p-6"
+            >
+              <CardDetailPanel
+                key={selectedCard.id + selectedCard.updatedAt}
+                card={selectedCard}
+                boardId={board.boardId}
+                clientName={board.clientName}
+                ticketKey={cardKeyMap.get(selectedCard.id)}
+                highlightCommentId={highlightCommentId}
+                lists={lists}
+                assignableUsers={assignableUsers}
+                userRole={user.role}
+                saving={saving}
+                onClose={() => {
+                  setSelectedCardId(null);
+                  setHighlightCommentId(null);
+                }}
+                onMutate={mutateCard}
+              />
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
 
       {showShareModal && (
         <BoardShareModal

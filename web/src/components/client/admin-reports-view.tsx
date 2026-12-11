@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode }
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlarmClock,
+  ArrowRight,
   BarChart3,
   CalendarClock,
   Check,
@@ -11,12 +12,14 @@ import {
   ChevronDown,
   FolderKanban,
   Layers,
+  Search,
   TrendingUp,
   UserCheck,
   UserX,
+  X,
 } from "lucide-react";
 import type { BoardCard } from "@/lib/client-storage";
-import { Avatar, avatarColor, initials } from "@/components/client/board-ui";
+import { Avatar, PriorityIcon, avatarColor, initials, listTheme } from "@/components/client/board-ui";
 
 export interface ReportBoardSummary {
   boardId: string;
@@ -42,6 +45,19 @@ interface AdminReportsViewProps {
 }
 
 const isDone = (list: string) => /done|complete|resolved|closed/i.test(list);
+
+type ReportPaneState =
+  | { kind: "active" }
+  | { kind: "completed" }
+  | { kind: "overdue" }
+  | { kind: "unassigned" }
+  | { kind: "status"; status: string }
+  | { kind: "priority"; priority: "Urgent" | "High" | "Medium" | "Low" }
+  | { kind: "board"; boardId: string; clientName: string }
+  | { kind: "assignee"; assigneeId: string; assigneeName: string }
+  | { kind: "dueSoon" }
+  | { kind: "upcoming" }
+  | { kind: "noDue" };
 
 function statusColor(list: string): string {
   const l = list.toLowerCase();
@@ -124,6 +140,28 @@ export function AdminReportsView({
   onJumpToIssues,
 }: AdminReportsViewProps) {
   const [boardFilter, setBoardFilter] = useState<string>("all");
+  const [reportPane, setReportPane] = useState<ReportPaneState | null>(null);
+  const [paneSearch, setPaneSearch] = useState("");
+
+  function openReportPane(next: ReportPaneState) {
+    setPaneSearch("");
+    setReportPane((prev) => {
+      if (!prev || prev.kind !== next.kind) return next;
+      if (next.kind === "status" && prev.kind === "status") {
+        return prev.status === next.status ? null : next;
+      }
+      if (next.kind === "priority" && prev.kind === "priority") {
+        return prev.priority === next.priority ? null : next;
+      }
+      if (next.kind === "board" && prev.kind === "board") {
+        return prev.boardId === next.boardId ? null : next;
+      }
+      if (next.kind === "assignee" && prev.kind === "assignee") {
+        return prev.assigneeId === next.assigneeId ? null : next;
+      }
+      return null;
+    });
+  }
 
   const scopedTickets = useMemo(
     () => (boardFilter === "all" ? tickets : tickets.filter((t) => t.boardId === boardFilter)),
@@ -148,14 +186,16 @@ export function AdminReportsView({
       color: statusColor(label),
     }));
 
-    // Priority breakdown
+    const activeOpen = scopedTickets.filter((t) => !isDone(t.list));
+
+    // Priority breakdown (open issues only)
     const prioCounts: Record<"Urgent" | "High" | "Medium" | "Low", number> = {
       Urgent: 0,
       High: 0,
       Medium: 0,
       Low: 0,
     };
-    for (const t of scopedTickets) {
+    for (const t of activeOpen) {
       const p = t.priority || "Medium";
       prioCounts[p] = (prioCounts[p] || 0) + 1;
     }
@@ -220,7 +260,6 @@ export function AdminReportsView({
     const in7Days = new Date();
     in7Days.setDate(in7Days.getDate() + 7);
     const weekYmd = in7Days.toISOString().slice(0, 10);
-    const activeOpen = scopedTickets.filter((t) => !isDone(t.list));
     const dueSoon = activeOpen.filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= weekYmd);
     const upcoming = activeOpen.filter((t) => t.dueDate && t.dueDate > weekYmd);
     const noDue = activeOpen.filter((t) => !t.dueDate);
@@ -256,6 +295,7 @@ export function AdminReportsView({
       weeks,
       maxWeekVal,
       workload,
+      activeOpen,
       dueSoon,
       upcoming,
       noDue,
@@ -278,54 +318,36 @@ export function AdminReportsView({
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <ReportKpiCard
           label="Active issues"
-          value={stats.total}
-          subtitle={`${stats.total - stats.completed} open · ${stats.completed} done`}
-          icon={<Layers size={15} />}
-          onClick={() =>
-            onJumpToIssues(boardFilter !== "all" ? { boardId: boardFilter } : undefined)
-          }
+          value={stats.activeOpen.length}
+          icon={<Layers size={16} />}
+          active={reportPane?.kind === "active"}
+          onClick={() => openReportPane({ kind: "active" })}
         />
 
         <ReportKpiCard
           label="Completion rate"
           value={`${stats.completionPct}%`}
-          icon={<CheckCircle2 size={15} className="text-emerald-600 group-hover:text-white" />}
+          icon={<CheckCircle2 size={16} className="text-emerald-600 group-hover:text-white" />}
           accent="emerald"
-          footer={
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#F4F4F5]">
-              <div
-                className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                style={{ width: `${stats.completionPct}%` }}
-              />
-            </div>
-          }
+          active={reportPane?.kind === "completed"}
+          onClick={() => openReportPane({ kind: "completed" })}
         />
 
         <ReportKpiCard
           label="Overdue issues"
           value={stats.overdueList.length}
-          subtitle="Click to view overdue"
-          icon={<AlarmClock size={15} />}
+          icon={<AlarmClock size={16} />}
           alert={stats.overdueList.length > 0}
-          onClick={() =>
-            onJumpToIssues({
-              boardId: boardFilter !== "all" ? boardFilter : undefined,
-              onlyOverdue: true,
-            })
-          }
+          active={reportPane?.kind === "overdue"}
+          onClick={() => openReportPane({ kind: "overdue" })}
         />
 
         <ReportKpiCard
           label="Unassigned open"
           value={stats.unassigned}
-          subtitle="Needs owner assignment"
-          icon={<UserX size={15} />}
-          onClick={() =>
-            onJumpToIssues({
-              boardId: boardFilter !== "all" ? boardFilter : undefined,
-              assignee: "__unassigned__",
-            })
-          }
+          icon={<UserX size={16} />}
+          active={reportPane?.kind === "unassigned"}
+          onClick={() => openReportPane({ kind: "unassigned" })}
         />
       </div>
 
@@ -350,13 +372,12 @@ export function AdminReportsView({
                     <button
                       key={s.label}
                       type="button"
-                      onClick={() =>
-                        onJumpToIssues({
-                          boardId: boardFilter !== "all" ? boardFilter : undefined,
-                          status: s.label,
-                        })
-                      }
-                      className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1 text-xs transition hover:bg-[#F4F4F5]"
+                      onClick={() => openReportPane({ kind: "status", status: s.label })}
+                      className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1 text-xs transition hover:bg-[#F4F4F5] ${
+                        reportPane?.kind === "status" && reportPane.status === s.label
+                          ? "bg-[#F4F4F5] font-semibold"
+                          : ""
+                      }`}
                     >
                       <span className="flex items-center gap-2 font-medium text-[#09090B]">
                         <span className="h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
@@ -378,17 +399,30 @@ export function AdminReportsView({
             <h2 className="flex items-center gap-2 text-sm font-semibold text-[#09090B]">
               <TrendingUp size={15} className="text-[#52525B]" /> Issues by priority
             </h2>
-            <span className="text-xs text-[#71717A]">Total {stats.total}</span>
+            <span className="text-xs text-[#71717A]">Open {stats.activeOpen.length}</span>
           </div>
           <div className="mt-5 flex flex-col items-center gap-6 sm:flex-row">
-            <DonutChart total={stats.total} segments={stats.prioritySegments} />
+            <DonutChart total={stats.activeOpen.length} segments={stats.prioritySegments} />
             <div className="w-full flex-1 space-y-2">
               {stats.prioritySegments.map((p) => {
-                const pct = stats.total > 0 ? Math.round((p.count / stats.total) * 100) : 0;
+                const pct =
+                  stats.activeOpen.length > 0
+                    ? Math.round((p.count / stats.activeOpen.length) * 100)
+                    : 0;
+                const active = reportPane?.kind === "priority" && reportPane.priority === p.label;
                 return (
-                  <div
+                  <button
                     key={p.label}
-                    className="flex items-center justify-between rounded-lg px-2 py-1 text-xs"
+                    type="button"
+                    onClick={() =>
+                      openReportPane({
+                        kind: "priority",
+                        priority: p.label as "Urgent" | "High" | "Medium" | "Low",
+                      })
+                    }
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1 text-xs transition hover:bg-[#F4F4F5] ${
+                      active ? "bg-[#F4F4F5] font-semibold" : ""
+                    }`}
                   >
                     <span className="flex items-center gap-2 font-medium text-[#09090B]">
                       <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.color }} />
@@ -397,7 +431,7 @@ export function AdminReportsView({
                     <span className="tabular-nums text-[#52525B]">
                       <strong className="text-[#09090B]">{p.count}</strong> ({pct}%)
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -480,8 +514,14 @@ export function AdminReportsView({
                 <button
                   key={c.boardId}
                   type="button"
-                  onClick={() => onJumpToIssues({ boardId: c.boardId })}
-                  className="block w-full cursor-pointer rounded-lg border border-[#F4F4F5] p-3 text-left transition hover:bg-[#FAFAFA]"
+                  onClick={() =>
+                    openReportPane({ kind: "board", boardId: c.boardId, clientName: c.clientName })
+                  }
+                  className={`block w-full cursor-pointer rounded-lg border p-3 text-left transition hover:bg-[#FAFAFA] ${
+                    reportPane?.kind === "board" && reportPane.boardId === c.boardId
+                      ? "border-[#18181B] bg-[#FAFAFA]"
+                      : "border-[#F4F4F5]"
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[#09090B]">{c.clientName}</span>
@@ -540,12 +580,17 @@ export function AdminReportsView({
                     key={w.id}
                     type="button"
                     onClick={() =>
-                      onJumpToIssues({
-                        boardId: boardFilter !== "all" ? boardFilter : undefined,
-                        assignee: w.id,
+                      openReportPane({
+                        kind: "assignee",
+                        assigneeId: w.id,
+                        assigneeName: w.name,
                       })
                     }
-                    className="flex w-full cursor-pointer items-center gap-3 rounded-lg p-2 text-left transition hover:bg-[#FAFAFA]"
+                    className={`flex w-full cursor-pointer items-center gap-3 rounded-lg p-2 text-left transition hover:bg-[#FAFAFA] ${
+                      reportPane?.kind === "assignee" && reportPane.assigneeId === w.id
+                        ? "bg-[#F4F4F5]"
+                        : ""
+                    }`}
                   >
                     <Avatar name={w.name} size={28} />
                     <div className="min-w-0 flex-1">
@@ -578,30 +623,62 @@ export function AdminReportsView({
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            <div className="rounded-lg border border-rose-200 bg-rose-50/70 p-3">
+            <button
+              type="button"
+              onClick={() => openReportPane({ kind: "overdue" })}
+              className={`cursor-pointer rounded-lg border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-xs ${
+                reportPane?.kind === "overdue"
+                  ? "border-rose-500 bg-rose-50"
+                  : "border-rose-200 bg-rose-50/70"
+              }`}
+            >
               <p className="text-[11px] font-medium text-rose-700">Overdue</p>
               <p className="mt-1 text-lg font-bold tabular-nums text-rose-700">
                 {stats.overdueList.length}
               </p>
-            </div>
-            <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+            </button>
+            <button
+              type="button"
+              onClick={() => openReportPane({ kind: "dueSoon" })}
+              className={`cursor-pointer rounded-lg border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-xs ${
+                reportPane?.kind === "dueSoon"
+                  ? "border-amber-500 bg-amber-50"
+                  : "border-amber-200 bg-amber-50/70"
+              }`}
+            >
               <p className="text-[11px] font-medium text-amber-800">Due in 7d</p>
               <p className="mt-1 text-lg font-bold tabular-nums text-amber-800">
                 {stats.dueSoon.length}
               </p>
-            </div>
-            <div className="rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] p-3">
+            </button>
+            <button
+              type="button"
+              onClick={() => openReportPane({ kind: "upcoming" })}
+              className={`cursor-pointer rounded-lg border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-xs ${
+                reportPane?.kind === "upcoming"
+                  ? "border-[#18181B] bg-[#F4F4F5]"
+                  : "border-[#E4E4E7] bg-[#FAFAFA]"
+              }`}
+            >
               <p className="text-[11px] font-medium text-[#52525B]">Upcoming</p>
               <p className="mt-1 text-lg font-bold tabular-nums text-[#09090B]">
                 {stats.upcoming.length}
               </p>
-            </div>
-            <div className="rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] p-3">
+            </button>
+            <button
+              type="button"
+              onClick={() => openReportPane({ kind: "noDue" })}
+              className={`cursor-pointer rounded-lg border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-xs ${
+                reportPane?.kind === "noDue"
+                  ? "border-[#18181B] bg-[#F4F4F5]"
+                  : "border-[#E4E4E7] bg-[#FAFAFA]"
+              }`}
+            >
               <p className="text-[11px] font-medium text-[#52525B]">No due date</p>
               <p className="mt-1 text-lg font-bold tabular-nums text-[#09090B]">
                 {stats.noDue.length}
               </p>
-            </div>
+            </button>
           </div>
 
           {stats.overdueList.length > 0 && (
@@ -631,6 +708,307 @@ export function AdminReportsView({
           )}
         </div>
       </div>
+
+      <AnimatePresence>
+        {reportPane !== null && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => setReportPane(null)}
+              className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[1px]"
+            />
+            <motion.aside
+              initial={{ opacity: 0, x: 40 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 40 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              aria-label="Report details"
+              className="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col border-l border-[#E4E4E7] bg-white shadow-2xl"
+            >
+              {(() => {
+                const boardOpt = boardFilter !== "all" ? boardFilter : undefined;
+                const baseTickets = (() => {
+                  switch (reportPane.kind) {
+                    case "active":
+                      return stats.activeOpen;
+                    case "completed":
+                      return scopedTickets.filter((t) => isDone(t.list));
+                    case "overdue":
+                      return stats.overdueList;
+                    case "unassigned":
+                      return stats.activeOpen.filter((t) => !t.assignee);
+                    case "status":
+                      return scopedTickets.filter((t) => t.list === reportPane.status);
+                    case "priority":
+                      return stats.activeOpen.filter((t) => (t.priority || "Medium") === reportPane.priority);
+                    case "board":
+                      return tickets.filter((t) => !t.archived && t.boardId === reportPane.boardId);
+                    case "assignee":
+                      return scopedTickets.filter(
+                        (t) => (t.assignee?.userId || "__unassigned__") === reportPane.assigneeId
+                      );
+                    case "dueSoon":
+                      return stats.dueSoon;
+                    case "upcoming":
+                      return stats.upcoming;
+                    case "noDue":
+                      return stats.noDue;
+                  }
+                })();
+
+                const meta = (() => {
+                  switch (reportPane.kind) {
+                    case "active":
+                      return {
+                        title: "Active issues",
+                        count: baseTickets.length,
+                        color: "#2563EB",
+                        soft: "#EFF6FF",
+                        icon: <Layers size={15} />,
+                        openLabel: "Open all issues",
+                        onOpenFull: () => onJumpToIssues(boardOpt ? { boardId: boardOpt } : undefined),
+                      };
+                    case "completed":
+                      return {
+                        title: "Completed issues",
+                        count: baseTickets.length,
+                        color: "#16A34A",
+                        soft: "#F0FDF4",
+                        icon: <CheckCircle2 size={15} />,
+                        openLabel: "Open completed",
+                        onOpenFull: () => onJumpToIssues({ boardId: boardOpt, status: "Done" }),
+                      };
+                    case "overdue":
+                      return {
+                        title: "Overdue issues",
+                        count: baseTickets.length,
+                        color: "#DC2626",
+                        soft: "#FEF2F2",
+                        icon: <AlarmClock size={15} />,
+                        openLabel: "Open overdue",
+                        onOpenFull: () => onJumpToIssues({ boardId: boardOpt, onlyOverdue: true }),
+                      };
+                    case "unassigned":
+                      return {
+                        title: "Unassigned open",
+                        count: baseTickets.length,
+                        color: "#52525B",
+                        soft: "#F4F4F5",
+                        icon: <UserX size={15} />,
+                        openLabel: "Open unassigned",
+                        onOpenFull: () =>
+                          onJumpToIssues({ boardId: boardOpt, assignee: "__unassigned__" }),
+                      };
+                    case "status":
+                      return {
+                        title: `${reportPane.status} issues`,
+                        count: baseTickets.length,
+                        color: statusColor(reportPane.status),
+                        soft: "#F4F4F5",
+                        icon: <BarChart3 size={15} />,
+                        openLabel: `Open ${reportPane.status}`,
+                        onOpenFull: () =>
+                          onJumpToIssues({ boardId: boardOpt, status: reportPane.status }),
+                      };
+                    case "priority":
+                      return {
+                        title: `${reportPane.priority} priority`,
+                        count: baseTickets.length,
+                        color: PRIORITY_META[reportPane.priority].color,
+                        soft: "#F4F4F5",
+                        icon: <TrendingUp size={15} />,
+                        openLabel: "Open all issues",
+                        onOpenFull: () => onJumpToIssues(boardOpt ? { boardId: boardOpt } : undefined),
+                      };
+                    case "board":
+                      return {
+                        title: reportPane.clientName,
+                        count: baseTickets.length,
+                        color: "#7C3AED",
+                        soft: "#F5F3FF",
+                        icon: <FolderKanban size={15} />,
+                        openLabel: `Open ${reportPane.clientName}`,
+                        onOpenFull: () => onJumpToIssues({ boardId: reportPane.boardId }),
+                      };
+                    case "assignee":
+                      return {
+                        title: reportPane.assigneeName,
+                        count: baseTickets.length,
+                        color: "#18181B",
+                        soft: "#F4F4F5",
+                        icon: <UserCheck size={15} />,
+                        openLabel: `Open ${reportPane.assigneeName}`,
+                        onOpenFull: () =>
+                          onJumpToIssues({ boardId: boardOpt, assignee: reportPane.assigneeId }),
+                      };
+                    case "dueSoon":
+                      return {
+                        title: "Due in 7 days",
+                        count: baseTickets.length,
+                        color: "#D97706",
+                        soft: "#FFFBEB",
+                        icon: <CalendarClock size={15} />,
+                        openLabel: "Open all issues",
+                        onOpenFull: () => onJumpToIssues(boardOpt ? { boardId: boardOpt } : undefined),
+                      };
+                    case "upcoming":
+                      return {
+                        title: "Upcoming issues",
+                        count: baseTickets.length,
+                        color: "#2563EB",
+                        soft: "#EFF6FF",
+                        icon: <CalendarClock size={15} />,
+                        openLabel: "Open all issues",
+                        onOpenFull: () => onJumpToIssues(boardOpt ? { boardId: boardOpt } : undefined),
+                      };
+                    case "noDue":
+                      return {
+                        title: "No due date",
+                        count: baseTickets.length,
+                        color: "#52525B",
+                        soft: "#F4F4F5",
+                        icon: <CalendarClock size={15} />,
+                        openLabel: "Open all issues",
+                        onOpenFull: () => onJumpToIssues(boardOpt ? { boardId: boardOpt } : undefined),
+                      };
+                  }
+                })();
+
+                const pq = paneSearch.trim().toLowerCase();
+                const listTickets = baseTickets
+                  .filter((t) => {
+                    if (!pq) return true;
+                    return `${t.ticketKey} ${t.title} ${t.clientName} ${t.list} ${t.assignee?.name || ""}`
+                      .toLowerCase()
+                      .includes(pq);
+                  })
+                  .sort((a, b) => {
+                    if (reportPane.kind === "overdue" || reportPane.kind === "dueSoon") {
+                      return (a.dueDate || "").localeCompare(b.dueDate || "");
+                    }
+                    return b.updatedAt.localeCompare(a.updatedAt);
+                  });
+
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2 border-b border-[#E4E4E7] px-4 py-3.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+                          style={{ background: meta.soft, color: meta.color }}
+                        >
+                          {meta.icon}
+                        </span>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <h2 className="truncate text-sm font-semibold text-[#09090B]">
+                            {meta.title}
+                          </h2>
+                          <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-semibold text-[#52525B] tabular-nums">
+                            {meta.count}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReportPane(null)}
+                        aria-label="Close detail pane"
+                        className="cursor-pointer rounded-lg p-1.5 text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+
+                    <div className="border-b border-[#F4F4F5] px-4 py-2.5">
+                      <label className="relative flex items-center">
+                        <Search size={13} className="pointer-events-none absolute left-2.5 text-[#71717A]" />
+                        <input
+                          type="search"
+                          value={paneSearch}
+                          onChange={(e) => setPaneSearch(e.target.value)}
+                          placeholder="Filter issues…"
+                          className="h-8 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-8 pr-3 text-xs text-[#09090B] outline-none transition focus:border-[#18181B] focus:bg-white"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                      {listTickets.length === 0 ? (
+                        <p className="py-8 text-center text-xs text-[#71717A]">
+                          No matching issues.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {listTickets.map((t) => {
+                            const theme = listTheme(t.list);
+                            const isOverdue = Boolean(
+                              t.dueDate && t.dueDate < today && !isDone(t.list)
+                            );
+                            return (
+                              <button
+                                key={`${t.boardId}:${t.id}`}
+                                type="button"
+                                onClick={() => onSelectTicket(t)}
+                                className="w-full cursor-pointer rounded-xl border border-[#E4E4E7] bg-white p-3 text-left transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-[11px] font-semibold text-[#71717A]">
+                                    {t.ticketKey} · {t.clientName}
+                                  </span>
+                                  <span
+                                    className="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                    style={{ background: theme.soft, color: theme.text }}
+                                  >
+                                    {t.list}
+                                  </span>
+                                </div>
+                                <p className="mt-1 line-clamp-2 text-[13px] font-medium text-[#09090B]">
+                                  {t.title}
+                                </p>
+                                <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-[#71717A]">
+                                  <span className="flex items-center gap-1.5 truncate">
+                                    <PriorityIcon priority={t.priority} />
+                                    {t.assignee ? (
+                                      <span className="truncate">{t.assignee.name}</span>
+                                    ) : (
+                                      <span>Unassigned</span>
+                                    )}
+                                  </span>
+                                  {t.dueDate && (
+                                    <span
+                                      className={`shrink-0 font-medium ${
+                                        isOverdue ? "text-[#DC2626]" : "text-[#71717A]"
+                                      }`}
+                                    >
+                                      {t.dueDate}
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="border-t border-[#E4E4E7] px-4 py-2.5">
+                      <button
+                        type="button"
+                        onClick={meta.onOpenFull}
+                        className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#27272A]"
+                      >
+                        {meta.openLabel} <ArrowRight size={13} />
+                      </button>
+                    </div>
+                  </>
+                );
+              })()}
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -638,20 +1016,18 @@ export function AdminReportsView({
 function ReportKpiCard({
   label,
   value,
-  subtitle,
   icon,
   alert = false,
   accent,
-  footer,
+  active = false,
   onClick,
 }: {
   label: string;
   value: string | number;
-  subtitle?: string;
   icon: ReactNode;
   alert?: boolean;
   accent?: "emerald";
-  footer?: ReactNode;
+  active?: boolean;
   onClick?: () => void;
 }) {
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
@@ -692,30 +1068,36 @@ function ReportKpiCard({
       )}
       <span
         aria-hidden
-        className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100 ${topBar}`}
+        className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] origin-left transition-transform duration-300 ease-out ${
+          active ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"
+        } ${topBar}`}
       />
-      <div className="relative flex items-center justify-between text-xs font-medium text-[#71717A] transition-colors group-hover:text-[#52525B]">
-        <span>{label}</span>
-        <span
-          className={`flex h-7 w-7 items-center justify-center rounded-lg border border-[#F4F4F5] bg-[#FAFAFA] transition-all duration-200 group-hover:scale-110 ${iconCls}`}
+      <div className="relative min-w-0">
+        <p className="text-[11px] font-medium text-[#71717A] transition-colors group-hover:text-[#09090B]">
+          {label}
+        </p>
+        <p
+          className={`mt-0.5 text-xl font-semibold tracking-tight tabular-nums transition-transform duration-200 group-hover:translate-x-0.5 ${
+            alert ? "text-rose-600" : "text-[#09090B]"
+          }`}
         >
-          {icon}
-        </span>
+          {value}
+        </p>
       </div>
-      <p
-        className={`relative mt-1.5 text-2xl font-semibold tracking-tight tabular-nums transition-transform duration-200 group-hover:translate-x-0.5 ${
-          alert ? "text-rose-600" : "text-[#09090B]"
-        }`}
+      <span
+        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#F4F4F5] bg-[#FAFAFA] transition-all duration-200 group-hover:scale-110 ${iconCls}`}
       >
-        {value}
-      </p>
-      {subtitle && <p className="relative mt-0.5 text-xs text-[#71717A]">{subtitle}</p>}
-      {footer && <div className="relative">{footer}</div>}
+        {icon}
+      </span>
     </>
   );
 
   const baseCls =
-    "group relative overflow-hidden rounded-xl border border-[#E4E4E7] bg-white p-4 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#D4D4D8] hover:shadow-[0_10px_24px_-8px_rgba(9,9,11,0.1)]";
+    `group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-xl border bg-white px-4 py-3 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#D4D4D8] hover:shadow-[0_10px_24px_-8px_rgba(9,9,11,0.1)] ${
+      active
+        ? "border-[#18181B] shadow-[0_10px_24px_-8px_rgba(9,9,11,0.12)]"
+        : "border-[#E4E4E7]"
+    }`;
 
   if (onClick) {
     return (

@@ -403,16 +403,71 @@ export function IconBadge({
 export function MiniStat({
   label,
   value,
+  color = "#18181B",
+  soft = "#FAFAFA",
+  active = false,
+  onClick,
 }: {
   label: string;
   value: ReactNode;
   color?: string;
   soft?: string;
+  active?: boolean;
+  onClick?: () => void;
 }) {
+  const [hovered, setHovered] = useState(false);
+
+  const inner = (
+    <>
+      <span
+        aria-hidden
+        className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] origin-left transition-transform duration-300 ease-out ${
+          hovered || active ? "scale-x-100" : "scale-x-0"
+        }`}
+        style={{ background: color }}
+      />
+      <p
+        className="text-[11px] font-semibold uppercase tracking-wide transition-colors"
+        style={{ color: hovered || active ? color : "#71717A" }}
+      >
+        {label}
+      </p>
+      <p className="mt-0.5 text-lg font-semibold tabular-nums" style={{ color }}>
+        {value}
+      </p>
+    </>
+  );
+
+  const style: CSSProperties = {
+    background: hovered || active ? soft : "#FAFAFA",
+    borderColor: hovered || active ? `${color}55` : "#E4E4E7",
+    boxShadow: hovered || active ? `0 8px 20px -8px ${color}33` : undefined,
+  };
+
+  if (onClick) {
+    return (
+      <motion.button
+        type="button"
+        onClick={onClick}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        whileHover={{ y: -2 }}
+        whileTap={{ scale: 0.98 }}
+        transition={{ type: "spring", stiffness: 420, damping: 28 }}
+        style={style}
+        className="relative w-full cursor-pointer overflow-hidden rounded-lg border p-3 text-left transition-colors duration-200"
+      >
+        {inner}
+      </motion.button>
+    );
+  }
+
   return (
-    <div className="rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] p-3">
-      <p className="text-[11px] font-medium uppercase tracking-wide text-[#71717A]">{label}</p>
-      <p className="mt-0.5 text-lg font-semibold tabular-nums text-[#09090B]">{value}</p>
+    <div
+      style={style}
+      className="relative overflow-hidden rounded-lg border p-3 transition-colors duration-200"
+    >
+      {inner}
     </div>
   );
 }
@@ -422,6 +477,7 @@ export function StatCard({
   label,
   value,
   color = "#2563EB",
+  active = false,
   onClick,
 }: {
   icon: ReactNode;
@@ -429,6 +485,7 @@ export function StatCard({
   value: ReactNode;
   color?: string;
   soft?: string;
+  active?: boolean;
   onClick?: () => void;
 }) {
   const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
@@ -454,7 +511,9 @@ export function StatCard({
       )}
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-[2.5px] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100"
+        className={`pointer-events-none absolute inset-x-0 top-0 h-[2.5px] origin-left transition-transform duration-300 ease-out ${
+          active ? "scale-x-100" : "scale-x-0 group-hover:scale-x-100"
+        }`}
         style={{ background: accent }}
       />
       <div className="relative min-w-0 text-left">
@@ -493,12 +552,13 @@ export function StatCard({
 
   const cardClass =
     "group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 transition-colors duration-200";
-  const hoverStyle: CSSProperties = hovered
-    ? {
-        borderColor: `${accent}55`,
-        boxShadow: `0 12px 28px -10px ${accent}33`,
-      }
-    : {};
+  const hoverStyle: CSSProperties =
+    hovered || active
+      ? {
+          borderColor: active ? accent : `${accent}55`,
+          boxShadow: `0 12px 28px -10px ${accent}33`,
+        }
+      : {};
 
   if (onClick) {
     return (
@@ -543,6 +603,7 @@ export function StatCard({
 export function ProgressRing({ pct }: { pct: number }) {
   const r = 28;
   const c = 2 * Math.PI * r;
+  const stroke = pct >= 75 ? "#16A34A" : pct > 0 ? "#2563EB" : "#E4E4E7";
   return (
     <div className="relative h-[68px] w-[68px] shrink-0">
       <svg viewBox="0 0 72 72" className="h-full w-full -rotate-90">
@@ -552,7 +613,7 @@ export function ProgressRing({ pct }: { pct: number }) {
           cy="36"
           r={r}
           fill="none"
-          stroke={pct === 100 ? "#16A34A" : "#18181B"}
+          stroke={stroke}
           strokeWidth="6"
           strokeLinecap="round"
           strokeDasharray={c}

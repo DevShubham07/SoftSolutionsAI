@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
+import { getUserById } from "@/lib/client-storage";
 
 export const COOKIE_NAME = "ss_client_session";
 export const SESSION_TTL_SEC = 24 * 60 * 60; // 24 hours
@@ -110,5 +111,19 @@ export function verifySession(token?: string | null): SessionUser | null {
 export async function getSessionFromCookies(): Promise<SessionUser | null> {
   const store = await cookies();
   const token = store.get(COOKIE_NAME)?.value;
-  return verifySession(token);
+  const session = verifySession(token);
+  if (!session) return null;
+
+  const dbUser = await getUserById(session.userId);
+  if (!dbUser || dbUser.active === false) {
+    return null;
+  }
+
+  return {
+    ...session,
+    email: dbUser.email,
+    name: dbUser.name,
+    role: dbUser.role,
+    boardId: dbUser.boardId || null,
+  };
 }

@@ -139,13 +139,13 @@ export async function PATCH(request: Request) {
     }
 
     const finalRole = setFields.role || existing.role;
-    if (Array.isArray(body.boardIds)) {
-      if (finalRole === "admin") {
+    if (finalRole === "admin") {
+      if (Array.isArray(body.boardIds) || existing.role !== "admin") {
         await setUserBoardAccess(userId, []);
-      } else {
-        const cleanIds = Array.from(new Set(body.boardIds.map((b) => String(b).trim()).filter(Boolean)));
-        await setUserBoardAccess(userId, cleanIds);
       }
+    } else if (Array.isArray(body.boardIds)) {
+      const cleanIds = Array.from(new Set(body.boardIds.map((b) => String(b).trim()).filter(Boolean)));
+      await setUserBoardAccess(userId, cleanIds);
     }
 
     const users = await listAllUsersForAdmin();

@@ -50,7 +50,7 @@ export default function ClientLoginPage() {
         return;
       }
       setLoading(false);
-      router.push(data.user?.role === "admin" ? "/client/admin" : "/client/board");
+      router.replace(data.user?.role === "admin" ? "/client/admin" : "/client/board");
     } catch {
       setError("Network error. Please try again.");
       setLoading(false);

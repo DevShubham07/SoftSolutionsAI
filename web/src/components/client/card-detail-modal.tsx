@@ -7,7 +7,6 @@ import {
   ArchiveRestore,
   CalendarDays,
   Check,
-  CheckCircle2,
   Flag,
   History,
   Layers,
@@ -168,8 +167,6 @@ export function CardDetailPanel({
   const comments = card.comments || [];
   const history = card.history || [];
   const worklogs = card.worklogs || [];
-  const doneList = lists.find((l) => l.toLowerCase() === "done");
-  const isDone = list === doneList;
   const statusTheme = listTheme(list);
   const assignee = assignableUsers.find((u) => u.id === assigneeId);
 
@@ -917,18 +914,6 @@ export function CardDetailPanel({
                 ▼
               </span>
             </div>
-            {doneList && !isDone && !isLockedForClient && (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.95 }}
-                disabled={saving}
-                onClick={() => handleStatusChange(doneList)}
-                title="Move to Done"
-                className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border-2 border-[#DCDFE4] px-3 text-sm font-semibold text-[#216E4E] transition hover:border-[#22A06B] hover:bg-[#DCFFF1] disabled:opacity-50"
-              >
-                <CheckCircle2 size={17} /> Done
-              </motion.button>
-            )}
           </div>
 
           {/* Details card */}
@@ -960,23 +945,6 @@ export function CardDetailPanel({
                     ))}
                   </select>
                 </div>
-                {!isLockedForClient && assignableUsers.length > 0 && (
-                  <div className="mt-1 flex flex-wrap gap-1 px-2.5">
-                    {assignableUsers.slice(0, 5).map((u) => (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => setAssigneeId(u.id)}
-                        title={`Assign to ${u.name}`}
-                        className={`cursor-pointer rounded-full transition hover:-translate-y-0.5 ${
-                          assigneeId === u.id ? "ring-2 ring-[#388BFF] ring-offset-1" : ""
-                        }`}
-                      >
-                        <Avatar name={u.name} size={22} />
-                      </button>
-                    ))}
-                  </div>
-                )}
               </DetailRow>
 
               <DetailRow label="Reporter">
