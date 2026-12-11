@@ -1761,30 +1761,107 @@ export default function ClientBoardPage() {
                           No upcoming due dates set.
                         </p>
                       ) : (
-                        <div className="mt-2 space-y-2">
-                          {dueTasks.slice(0, 6).map(({ card: c, key, b }) => (
-                            <button
-                              key={`${b.boardId}-${c.id}`}
-                              type="button"
-                              onClick={() => switchBoard(b.boardId, c.id)}
-                              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2 text-left text-xs transition hover:border-[#A1A1AA]"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate font-medium text-[#09090B]">{c.title}</p>
-                                <p className="text-[11px] text-[#71717A]">
-                                  {key} · {c.list}
-                                  {isMultiBoard ? ` · ${b.clientName}` : ""}
-                                </p>
-                              </div>
-                              <DueChip
-                                dueDate={c.dueDate}
-                                dueLabel={c.dueLabel}
-                                today={today}
-                                isDone={false}
-                              />
-                            </button>
-                          ))}
-                        </div>
+                        (() => {
+                          const addDaysYmd = (ymd: string, days: number) => {
+                            const [y, m, d] = ymd.split("-").map(Number);
+                            return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+                          };
+                          const weekEnd = addDaysYmd(today, 7);
+                          const daysDiff = (fromYmd: string, toYmd: string) =>
+                            Math.round((Date.parse(`${toYmd}T00:00:00Z`) - Date.parse(`${fromYmd}T00:00:00Z`)) / 86400000);
+                          const relDue = (ymd: string) => {
+                            const d = daysDiff(today, ymd);
+                            if (d < 0) return `${-d}d late`;
+                            if (d === 0) return "Today";
+                            if (d === 1) return "Tomorrow";
+                            return `in ${d}d`;
+                          };
+                          const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+                          const groups = [
+                            {
+                              id: "overdue",
+                              label: "Overdue",
+                              color: "#DC2626",
+                              items: dueTasks.filter((x) => (x.card.dueDate as string) < today),
+                            },
+                            {
+                              id: "today",
+                              label: "Today",
+                              color: "#D97706",
+                              items: dueTasks.filter((x) => x.card.dueDate === today),
+                            },
+                            {
+                              id: "week",
+                              label: "This week",
+                              color: "#2563EB",
+                              items: dueTasks.filter((x) => {
+                                const d = x.card.dueDate as string;
+                                return d > today && d <= weekEnd;
+                              }),
+                            },
+                            {
+                              id: "later",
+                              label: "Later",
+                              color: "#71717A",
+                              items: dueTasks.filter((x) => (x.card.dueDate as string) > weekEnd),
+                            },
+                          ].filter((g) => g.items.length > 0);
+
+                          return (
+                            <div className="mt-3 max-h-80 space-y-3.5 overflow-y-auto overscroll-contain pr-1" data-lenis-prevent>
+                              {groups.map((g) => (
+                                <div key={g.id}>
+                                  <p
+                                    className="mb-1.5 flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider"
+                                    style={{ color: g.color }}
+                                  >
+                                    <span className="h-1.5 w-1.5 rounded-full" style={{ background: g.color }} />
+                                    {g.label}
+                                    <span className="text-[#A1A1AA]">{g.items.length}</span>
+                                  </p>
+                                  <div className="space-y-1">
+                                    {g.items.map(({ card: c, key, b }) => {
+                                      const ymd = c.dueDate as string;
+                                      const mon = MONTHS[Number(ymd.slice(5, 7)) - 1] || "";
+                                      const day = Number(ymd.slice(8, 10));
+                                      return (
+                                        <button
+                                          key={`${b.boardId}-${c.id}`}
+                                          type="button"
+                                          onClick={() => switchBoard(b.boardId, c.id)}
+                                          className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-left transition hover:bg-[#FAFAFA]"
+                                        >
+                                          <div
+                                            className="flex w-10 shrink-0 flex-col items-center rounded-md border py-0.5 leading-tight"
+                                            style={{ borderColor: g.id === "overdue" ? "#FCA5A5" : "#E4E4E7" }}
+                                          >
+                                            <span className="text-[9px] font-semibold uppercase" style={{ color: g.color }}>
+                                              {mon}
+                                            </span>
+                                            <span className="text-xs font-semibold tabular-nums text-[#09090B]">
+                                              {day}
+                                            </span>
+                                          </div>
+                                          <div className="min-w-0 flex-1">
+                                            <p className="truncate text-[13px] font-medium text-[#09090B]">{c.title}</p>
+                                            <p className="truncate text-[11px] text-[#71717A]">
+                                              <span className="font-mono">{key}</span> · {c.list}
+                                              {c.dueLabel ? ` · ${c.dueLabel}` : ""}
+                                              {isMultiBoard ? ` · ${b.clientName}` : ""}
+                                            </p>
+                                          </div>
+                                          <span className="shrink-0 text-[11px] font-semibold tabular-nums" style={{ color: g.color }}>
+                                            {relDue(ymd)}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()
                       )}
                     </Panel>
                   </div>
