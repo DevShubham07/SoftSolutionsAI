@@ -7,8 +7,10 @@ import {
   getBoard,
   isBoardIdTaken,
   listAssignableUsers,
-  listClientBoards,
+  listUserBoards,
+  listUserBoardsFull,
   updateBoardWithRetry,
+  userCanAccessBoard,
 } from "@/lib/client-storage";
 
 function makeHistId() {
@@ -22,32 +24,50 @@ export async function GET(request: Request) {
   }
 
   try {
-    let targetBoardId = session.boardId;
-    let availableBoards: { boardId: string; clientName: string }[] = [];
+    const availableBoards = await listUserBoards(session);
+    const { searchParams } = new URL(request.url);
+    const requested = searchParams.get("boardId")?.trim();
 
-    if (session.role === "admin") {
-      availableBoards = await listClientBoards();
-      const { searchParams } = new URL(request.url);
-      const requested = searchParams.get("boardId");
-      if (requested) {
-        targetBoardId = requested;
-      } else if (!targetBoardId && availableBoards.length > 0) {
-        targetBoardId = availableBoards[0].boardId;
-      }
-    }
+    let targetBoardId = requested || availableBoards[0]?.boardId || null;
 
     if (!targetBoardId) {
-      return NextResponse.json({ error: "No board assigned to this account" }, { status: 404 });
+      return NextResponse.json({
+        user: {
+          id: session.userId,
+          email: session.email,
+          name: session.name,
+          role: session.role,
+          boardId: null,
+        },
+        availableBoards: [],
+        allBoards: [],
+        assignableUsers: [],
+        board: null,
+      });
     }
 
-    const [board, assignableUsers] = await Promise.all([
+    if (!(await userCanAccessBoard(session, targetBoardId))) {
+      return NextResponse.json({ error: "You do not have access to this board" }, { status: 403 });
+    }
+
+    const [board, assignableUsers, fullBoards] = await Promise.all([
       getBoard(targetBoardId),
       listAssignableUsers(targetBoardId),
+      session.role === "client" ? listUserBoardsFull(session) : Promise.resolve([]),
     ]);
 
     if (!board) {
       return NextResponse.json({ error: "Board not found" }, { status: 404 });
     }
+
+    const boardsWithCounts =
+      session.role === "client" && fullBoards.length > 0
+        ? fullBoards.map((b) => ({
+            boardId: b.boardId,
+            clientName: b.clientName,
+            totalCards: (b.cards || []).filter((c) => !c.archived).length,
+          }))
+        : availableBoards;
 
     return NextResponse.json({
       user: {
@@ -57,7 +77,16 @@ export async function GET(request: Request) {
         role: session.role,
         boardId: session.boardId,
       },
-      availableBoards,
+      availableBoards: boardsWithCounts,
+      allBoards:
+        session.role === "client"
+          ? fullBoards.map((b) => ({
+              boardId: b.boardId,
+              clientName: b.clientName,
+              lists: Array.isArray(b.lists) && b.lists.length > 0 ? b.lists : [...DEFAULT_LISTS],
+              cards: Array.isArray(b.cards) ? b.cards : [],
+            }))
+          : undefined,
       assignableUsers,
       board: {
         boardId: board.boardId,
@@ -79,7 +108,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   }
   if (session.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+    return NextResponse.json({ error: "Only administrators can create new boards" }, { status: 403 });
   }
 
   try {
@@ -109,6 +138,7 @@ export async function POST(request: Request) {
       clientName,
       updatedAt: now,
       lists: [...DEFAULT_LISTS],
+      members: [],
       cards: [],
     };
     await createBoard(newBoard);
@@ -137,11 +167,14 @@ export async function PATCH(request: Request) {
     };
 
     const action = String(body.action || "").trim();
-    const targetBoardId =
-      session.role === "admin" && body.boardId ? String(body.boardId).trim() : session.boardId;
+    const targetBoardId = body.boardId ? String(body.boardId).trim() : session.boardId;
 
     if (!targetBoardId) {
       return NextResponse.json({ error: "Target boardId is required" }, { status: 400 });
+    }
+
+    if (!(await userCanAccessBoard(session, targetBoardId))) {
+      return NextResponse.json({ error: "You do not have access to this board" }, { status: 403 });
     }
 
     const now = new Date().toISOString();

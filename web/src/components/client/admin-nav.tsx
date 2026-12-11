@@ -1,20 +1,20 @@
 "use client";
 
-import { FolderKanban, LayoutDashboard, ListTodo, SquareKanban, Users } from "lucide-react";
+import { ChartColumn, FolderKanban, LayoutDashboard, ListTodo, Plus, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { SidebarHeading, initials } from "@/components/client/board-ui";
 
-export type AdminTab = "dashboard" | "kanban" | "projects" | "tasks" | "teams";
+export type AdminTab = "dashboard" | "tasks" | "projects" | "reports" | "teams";
 
-export const ADMIN_TABS: AdminTab[] = ["dashboard", "kanban", "projects", "tasks", "teams"];
+export const ADMIN_TABS: AdminTab[] = ["dashboard", "tasks", "projects", "reports", "teams"];
 
 export const ADMIN_TAB_META: Record<AdminTab, { label: string; hint: string; icon: ReactNode }> = {
   dashboard: { label: "Dashboard", hint: "What needs you today", icon: <LayoutDashboard size={15} /> },
-  kanban: { label: "All boards", hint: "Every client's issues on one board", icon: <SquareKanban size={15} /> },
-  projects: { label: "Clients", hint: "Client projects and progress", icon: <FolderKanban size={15} /> },
-  tasks: { label: "All issues", hint: "Searchable list across clients", icon: <ListTodo size={15} /> },
-  teams: { label: "Team & access", hint: "Users and permissions", icon: <Users size={15} /> },
+  tasks: { label: "All issues", hint: "Combined Kanban board & issue list", icon: <ListTodo size={15} /> },
+  projects: { label: "Boards", hint: "Client boards, progress & invites", icon: <FolderKanban size={15} /> },
+  reports: { label: "Reports", hint: "Analytics, velocity & exports", icon: <ChartColumn size={15} /> },
+  teams: { label: "Team & access", hint: "Users, roles & board permissions", icon: <Users size={15} /> },
 };
 
 export function adminTabHref(tab: AdminTab) {
@@ -36,6 +36,8 @@ interface AdminNavProps {
   counts?: Partial<Record<AdminTab, number>>;
   onSelectTab?: (tab: AdminTab) => void;
   onSelectBoard?: (boardId: string) => void;
+  onCreateBoard?: () => void;
+  onInviteBoard?: (board: { boardId: string; clientName: string }) => void;
 }
 
 const itemClass = (active: boolean) =>
@@ -52,6 +54,8 @@ export function AdminNav({
   counts,
   onSelectTab,
   onSelectBoard,
+  onCreateBoard,
+  onInviteBoard,
 }: AdminNavProps) {
   return (
     <>
@@ -95,11 +99,25 @@ export function AdminNav({
         })}
       </nav>
 
-      <SidebarHeading>Client boards</SidebarHeading>
+      <div className="mt-5 mb-1.5 flex items-center justify-between px-2.5">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+          Boards
+        </span>
+        {onCreateBoard && (
+          <button
+            type="button"
+            onClick={onCreateBoard}
+            title="Create new board"
+            className="cursor-pointer rounded p-0.5 text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+          >
+            <Plus size={13} />
+          </button>
+        )}
+      </div>
       {boards.length === 0 ? (
-        <p className="px-2.5 py-1 text-xs text-[#71717A]">No client boards yet.</p>
+        <p className="px-2.5 py-1 text-xs text-[#71717A]">No boards yet.</p>
       ) : (
-        <nav className="space-y-0.5" aria-label="Client boards">
+        <nav className="space-y-0.5" aria-label="Boards">
           {boards.map((b) => {
             const active = activeBoardId === b.boardId;
             const cls = itemClass(active);
@@ -118,19 +136,32 @@ export function AdminNav({
                 )}
               </>
             );
-            return onSelectBoard ? (
-              <button
-                key={b.boardId}
-                type="button"
-                onClick={() => onSelectBoard(b.boardId)}
-                className={cls}
-              >
-                {inner}
-              </button>
-            ) : (
-              <Link key={b.boardId} href={boardHref(b.boardId)} className={cls}>
-                {inner}
-              </Link>
+            return (
+              <div key={b.boardId} className="group/board flex items-center gap-0.5">
+                {onSelectBoard ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectBoard(b.boardId)}
+                    className={`${cls} min-w-0 flex-1`}
+                  >
+                    {inner}
+                  </button>
+                ) : (
+                  <Link href={boardHref(b.boardId)} className={`${cls} min-w-0 flex-1`}>
+                    {inner}
+                  </Link>
+                )}
+                {onInviteBoard && (
+                  <button
+                    type="button"
+                    onClick={() => onInviteBoard(b)}
+                    title={`Invite people to ${b.clientName}`}
+                    className="hidden h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B] group-hover/board:flex"
+                  >
+                    <UserPlus size={13} />
+                  </button>
+                )}
+              </div>
             );
           })}
         </nav>

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 
@@ -120,11 +119,8 @@ export default function ClientLoginPage() {
           </button>
         </form>
 
-        <p className="mt-6 border-t border-hair pt-4 text-center text-sm text-graphite">
-          New client?{" "}
-          <Link href="/client/signup" className="font-medium text-accent-ink hover:underline">
-            Create your account &amp; board
-          </Link>
+        <p className="mt-6 border-t border-hair pt-4 text-center text-xs text-graphite">
+          Accounts and board access are managed by your administrator.
         </p>
       </div>
     </section>

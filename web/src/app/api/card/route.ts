@@ -10,6 +10,7 @@ import {
   DEFAULT_LISTS,
   listAssignableUsers,
   updateBoardWithRetry,
+  userCanAccessBoard,
 } from "@/lib/client-storage";
 import { notifyBoardEvent, type NotifyEvent } from "@/lib/notify";
 
@@ -58,11 +59,14 @@ async function handleCardMutation(request: Request) {
     };
 
     const action = String(body.action || "").trim();
-    const targetBoardId =
-      session.role === "admin" && body.boardId ? String(body.boardId).trim() : session.boardId;
+    const targetBoardId = body.boardId ? String(body.boardId).trim() : session.boardId;
 
     if (!targetBoardId) {
       return NextResponse.json({ error: "Target boardId is required" }, { status: 400 });
+    }
+
+    if (!(await userCanAccessBoard(session, targetBoardId))) {
+      return NextResponse.json({ error: "You do not have access to this board" }, { status: 403 });
     }
 
     // Clients can create, comment, move, bulk_move, assign, log work, and set due labels on their own board.

@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 import Image from "next/image";
-import type { CSSProperties, DragEvent, ReactNode } from "react";
+import { useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from "react";
 import type { BoardCard } from "@/lib/client-storage";
 
 export const SPRING = { type: "spring", stiffness: 520, damping: 40, mass: 0.7 } as const;
@@ -296,8 +296,8 @@ export function BoardCardTile({
         )}
         <div className="flex items-start justify-between gap-2">
           <p
-            className={`text-[13.5px] font-medium leading-snug text-[#09090B] ${
-              isDone ? "text-[#71717A] line-through decoration-[#A1A1AA]" : ""
+            className={`text-[13.5px] font-medium leading-snug ${
+              isDone ? "text-[#52525B]" : "text-[#09090B]"
             }`}
           >
             {card.title}
@@ -431,41 +431,92 @@ export function StatCard({
   soft?: string;
   onClick?: () => void;
 }) {
+  const [spot, setSpot] = useState<{ x: number; y: number } | null>(null);
   const isAlert = color === "#C9372C" && Number(value) > 0;
+
+  const handleMouseMove = (e: MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setSpot({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+  };
+
+  const spotlightColor = isAlert ? "rgba(220, 38, 38, 0.08)" : "rgba(24, 24, 27, 0.05)";
+
   const content = (
     <>
-      <div className="min-w-0 text-left">
-        <p className="text-[11px] font-medium text-[#71717A]">{label}</p>
+      {spot && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+          style={{
+            background: `radial-gradient(200px circle at ${spot.x}px ${spot.y}px, ${spotlightColor}, transparent 75%)`,
+          }}
+        />
+      )}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 -skew-x-12 bg-gradient-to-r from-transparent via-white/70 to-transparent opacity-0 transition-all duration-700 ease-out group-hover:left-[120%] group-hover:opacity-100"
+      />
+      <span
+        aria-hidden
+        className={`pointer-events-none absolute inset-x-0 top-0 h-[2.5px] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100 ${
+          isAlert ? "bg-[#DC2626]" : "bg-[#18181B]"
+        }`}
+      />
+      <div className="relative min-w-0 text-left">
+        <p className="text-[11px] font-medium text-[#71717A] transition-colors duration-200 group-hover:text-[#09090B]">
+          {label}
+        </p>
         <p
-          className={`mt-0.5 text-xl font-semibold tracking-tight tabular-nums ${
+          className={`mt-0.5 text-xl font-semibold tracking-tight tabular-nums transition-transform duration-200 group-hover:translate-x-0.5 ${
             isAlert ? "text-[#DC2626]" : "text-[#09090B]"
           }`}
         >
           {value}
         </p>
       </div>
-      <span className="shrink-0 text-[#A1A1AA] transition-colors group-hover:text-[#52525B]" aria-hidden>
+      <span
+        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#F4F4F5] bg-[#FAFAFA] transition-all duration-300 ease-out group-hover:scale-110 group-hover:-rotate-6 ${
+          isAlert
+            ? "text-[#DC2626] group-hover:border-[#DC2626] group-hover:bg-[#DC2626] group-hover:text-white group-hover:shadow-sm"
+            : "text-[#71717A] group-hover:border-[#18181B] group-hover:bg-[#18181B] group-hover:text-white group-hover:shadow-sm"
+        }`}
+        aria-hidden
+      >
         {icon}
       </span>
     </>
   );
 
+  const cardClass =
+    "group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 transition-colors duration-200 hover:border-[#A1A1AA] hover:shadow-[0_12px_28px_-10px_rgba(9,9,11,0.14)]";
+
   if (onClick) {
     return (
-      <button
+      <motion.button
         type="button"
         onClick={onClick}
-        className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 transition-colors hover:border-[#A1A1AA] hover:bg-[#FAFAFA]"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setSpot(null)}
+        whileHover={{ y: -3 }}
+        whileTap={{ scale: 0.985 }}
+        transition={{ type: "spring", stiffness: 420, damping: 28 }}
+        className={`${cardClass} cursor-pointer`}
       >
         {content}
-      </button>
+      </motion.button>
     );
   }
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg border border-[#E4E4E7] bg-white px-3.5 py-2.5 transition-colors hover:border-[#D4D4D8]">
+    <motion.div
+      onMouseMove={handleMouseMove}
+      onMouseLeave={() => setSpot(null)}
+      whileHover={{ y: -3 }}
+      transition={{ type: "spring", stiffness: 420, damping: 28 }}
+      className={cardClass}
+    >
       {content}
-    </div>
+    </motion.div>
   );
 }
 

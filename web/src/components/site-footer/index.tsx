@@ -50,7 +50,7 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
  */
 export function SiteFooter() {
   const pathname = usePathname();
-  if (pathname?.startsWith("/client/board") || pathname?.startsWith("/client/admin")) {
+  if (pathname?.startsWith("/client")) {
     return null;
   }
 

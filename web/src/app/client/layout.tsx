@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { ClientShell } from "@/components/client/client-shell";
 
 // The workspace (board/admin) uses Inter: a neutral, highly legible UI face for dense task screens.
@@ -14,7 +14,9 @@ export const metadata: Metadata = {
 export default function ClientLayout({ children }: { children: ReactNode }) {
   return (
     <div className={inter.variable}>
-      <ClientShell>{children}</ClientShell>
+      <Suspense fallback={children}>
+        <ClientShell>{children}</ClientShell>
+      </Suspense>
     </div>
   );
 }

@@ -6,7 +6,9 @@ import {
   Archive,
   ArrowRight,
   ChartColumn,
+  Check,
   CheckCircle2,
+  ChevronsUpDown,
   Clock,
   GripVertical,
   History,
@@ -22,6 +24,7 @@ import {
   SquareKanban,
   Trash2,
   TrendingUp,
+  UserPlus,
   UserX,
   User as UserIcon,
   X,
@@ -63,6 +66,10 @@ import {
   listTheme,
 } from "@/components/client/board-ui";
 import { NotificationsMenu } from "@/components/client/notifications-menu";
+import { BoardShareModal } from "@/components/client/board-share-modal";
+import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
+import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { buildBoardClaudePrompt } from "@/lib/claude-prompt";
 import { AdminNav, boardHref } from "@/components/client/admin-nav";
 import type { AssignableUser, BoardCard } from "@/lib/client-storage";
 
@@ -76,7 +83,8 @@ interface BoardResponse {
     role: "admin" | "client";
     boardId: string | null;
   };
-  availableBoards: { boardId: string; clientName: string }[];
+  availableBoards: { boardId: string; clientName: string; totalCards?: number }[];
+  allBoards?: { boardId: string; clientName: string; lists: string[]; cards: BoardCard[] }[];
   assignableUsers: AssignableUser[];
   board: {
     boardId: string;
@@ -84,7 +92,7 @@ interface BoardResponse {
     updatedAt: string;
     lists: string[];
     cards: BoardCard[];
-  };
+  } | null;
 }
 
 type BoardView = "dashboard" | "kanban" | "issues" | "summary";
@@ -153,6 +161,15 @@ export default function ClientBoardPage() {
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [highlightCommentId, setHighlightCommentId] = useState<string | null>(null);
   const [activeIssueId, setActiveIssueId] = useState<string | null>(null);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [showMcpModal, setShowMcpModal] = useState(false);
+
+  const [boardMenuOpen, setBoardMenuOpen] = useState(false);
+  const [creatingBoard, setCreatingBoard] = useState(false);
+  const [newBoardName, setNewBoardName] = useState("");
+  const [boardCreateBusy, setBoardCreateBusy] = useState(false);
+  const boardMenuRef = useRef<HTMLDivElement>(null);
+  const urlReadyRef = useRef(false);
 
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [dragSourceList, setDragSourceList] = useState<string | null>(null);
@@ -183,6 +200,9 @@ export default function ClientBoardPage() {
         return;
       }
       const json = (await res.json()) as BoardResponse;
+      if (!json.board) {
+        setView("dashboard");
+      }
       setData(json);
       setLoading(false);
     },
@@ -192,10 +212,13 @@ export default function ClientBoardPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initialBoard = params.get("boardId") || undefined;
+    const initialView = params.get("view") as BoardView | null;
     const initialCard = params.get("cardId");
     const initialComment = params.get("commentId");
     void (async () => {
-      if (initialBoard) {
+      if (initialView && ["dashboard", "kanban", "issues", "summary"].includes(initialView)) {
+        setView(initialView);
+      } else if (initialBoard) {
         setView("kanban");
       }
       await loadBoard(initialBoard);
@@ -206,8 +229,42 @@ export default function ClientBoardPage() {
       if (initialComment) {
         setHighlightCommentId(initialComment);
       }
+      urlReadyRef.current = true;
     })();
   }, [loadBoard]);
+
+  useEffect(() => {
+    if (!urlReadyRef.current || !data?.board?.boardId) return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("boardId", data.board.boardId);
+    params.set("view", view);
+    if (selectedCardId) params.set("cardId", selectedCardId);
+    else params.delete("cardId");
+    const nextUrl = `${window.location.pathname}?${params.toString()}`;
+    window.history.replaceState(null, "", nextUrl);
+  }, [data?.board?.boardId, view, selectedCardId]);
+
+  useEffect(() => {
+    if (!boardMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (boardMenuRef.current && !boardMenuRef.current.contains(e.target as Node)) {
+        setBoardMenuOpen(false);
+        setCreatingBoard(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setBoardMenuOpen(false);
+        setCreatingBoard(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [boardMenuOpen]);
 
   useEffect(() => {
     const update = () => setNowDate(new Date());
@@ -271,7 +328,7 @@ export default function ClientBoardPage() {
   }, []);
 
   async function mutateCard(payload: Record<string, unknown>) {
-    if (!data) return;
+    if (!data?.board) return;
     setSaving(true);
     setErrorMsg("");
     try {
@@ -296,7 +353,7 @@ export default function ClientBoardPage() {
   }
 
   async function mutateBoard(payload: Record<string, unknown>) {
-    if (!data) return;
+    if (!data?.board) return;
     setSaving(true);
     setErrorMsg("");
     try {
@@ -387,7 +444,7 @@ export default function ClientBoardPage() {
 
   function optimisticMoveCard(cardId: string, targetList: string, targetPosition?: number) {
     setData((prev) => {
-      if (!prev) return prev;
+      if (!prev?.board) return prev;
       const cards = [...prev.board.cards];
       const moving = cards.find((c) => c.id === cardId);
       if (!moving) return prev;
@@ -413,7 +470,7 @@ export default function ClientBoardPage() {
 
   function optimisticBulkMove(sourceList: string, targetList: string) {
     setData((prev) => {
-      if (!prev) return prev;
+      if (!prev?.board) return prev;
       let pos = prev.board.cards.filter((c) => c.list === targetList && !c.archived).length;
       const nextCards = prev.board.cards.map((c) =>
         c.list === sourceList && !c.archived && (prev.user.role === "admin" || c.clientEditable !== false)
@@ -463,7 +520,7 @@ export default function ClientBoardPage() {
   }
 
   function openCreate(listName?: string) {
-    setCreateList(listName || data?.board.lists[0] || "To do");
+    setCreateList(listName || data?.board?.lists[0] || "To do");
     setShowCreateModal(true);
   }
 
@@ -490,17 +547,56 @@ export default function ClientBoardPage() {
     );
   }
 
-  const { user, board, availableBoards, assignableUsers } = data;
+  const { user, availableBoards, assignableUsers } = data;
+  const hasBoard = Boolean(data.board);
+  const board = data.board || {
+    boardId: "",
+    clientName: "No board assigned",
+    updatedAt: "",
+    lists: [...DEFAULT_LISTS],
+    cards: [],
+  };
   const isAdmin = user.role === "admin";
 
-  // Admins move between client boards in place; the URL follows so the board can be linked to.
-  const switchBoard = (boardId: string) => {
-    if (boardId === board.boardId) return;
-    setActiveIssueId(null);
-    setSelectedCardId(null);
-    window.history.replaceState(null, "", boardHref(boardId));
-    void loadBoard(boardId);
+  // Admins and multi-board clients move between boards in place; the URL follows so refresh preserves state.
+  const switchBoard = (boardId: string, openCardId?: string) => {
+    if (boardId === board.boardId) {
+      if (openCardId) setSelectedCardId(openCardId);
+      return;
+    }
+    setActiveIssueId(openCardId || null);
+    setSelectedCardId(openCardId || null);
+    setBoardMenuOpen(false);
+    void loadBoard(boardId).then(() => {
+      if (openCardId) setSelectedCardId(openCardId);
+    });
   };
+
+  async function handleCreateNewBoard(e: FormEvent) {
+    e.preventDefault();
+    const clientName = newBoardName.trim();
+    if (!clientName || boardCreateBusy) return;
+    setBoardCreateBusy(true);
+    try {
+      const res = await fetch("/api/board", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ clientName }),
+      });
+      const json = (await res.json()) as { board?: { boardId: string }; error?: string };
+      if (!res.ok || !json.board?.boardId) {
+        setErrorMsg(json.error || "Could not create board");
+      } else {
+        setNewBoardName("");
+        setCreatingBoard(false);
+        setBoardMenuOpen(false);
+        await loadBoard(json.board.boardId);
+      }
+    } finally {
+      setBoardCreateBusy(false);
+    }
+  }
   const lists = board.lists.length ? board.lists : [...DEFAULT_LISTS];
   const today = new Date().toISOString().slice(0, 10);
   const doneList = lists.find((l) => l.toLowerCase() === "done") || "Done";
@@ -634,17 +730,17 @@ export default function ClientBoardPage() {
       : "Reports";
 
   const navItems: { id: BoardView; label: string; icon: ReactNode; count?: number }[] = [
-    { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={18} /> },
-    { id: "kanban", label: "Board", icon: <SquareKanban size={18} />, count: lists.length },
-    { id: "issues", label: "Issues", icon: <ListTodo size={18} />, count: visibleCards.length },
-    { id: "summary", label: "Reports", icon: <ChartColumn size={18} /> },
+    { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={15} /> },
+    { id: "kanban", label: "Board", icon: <SquareKanban size={15} />, count: lists.length },
+    { id: "issues", label: "Issues", icon: <ListTodo size={15} />, count: visibleCards.length },
+    { id: "summary", label: "Reports", icon: <ChartColumn size={15} /> },
   ];
 
   const filterItems: { id: QuickFilter; label: string; icon: ReactNode; tone?: string }[] = [
-    { id: "all", label: "All issues", icon: <Layers size={17} /> },
-    { id: "mine", label: "Assigned to me", icon: <UserIcon size={17} /> },
-    { id: "unassigned", label: "Unassigned", icon: <UserX size={17} /> },
-    { id: "overdue", label: "Overdue", icon: <AlarmClock size={17} />, tone: "#C9372C" },
+    { id: "all", label: "All issues", icon: <Layers size={15} /> },
+    { id: "mine", label: "Assigned to me", icon: <UserIcon size={15} /> },
+    { id: "unassigned", label: "Unassigned", icon: <UserX size={15} /> },
+    { id: "overdue", label: "Overdue", icon: <AlarmClock size={15} />, tone: "#C9372C" },
   ];
 
   function clearFilters() {
@@ -657,12 +753,14 @@ export default function ClientBoardPage() {
     <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[15px] text-[#09090B]">
       {/* ============================ TOP BAR ============================ */}
       <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-[#E4E4E7] bg-white/90 px-3 backdrop-blur-md sm:px-5">
-        <BrandMark area={isAdmin ? "Admin console" : "Client portal"} />
+        <div className="shrink-0">
+          <BrandMark area={isAdmin ? "Admin console" : "Client portal"} />
+        </div>
 
-        <div className="mx-auto flex w-full max-w-xl items-center">
+        <div className="mx-auto flex min-w-0 flex-1 max-w-xl items-center">
           <label className="group relative flex w-full items-center">
             <Search
-              size={17}
+              size={15}
               className="pointer-events-none absolute left-3 text-[#71717A] transition group-focus-within:text-[#18181B]"
             />
             <input
@@ -672,7 +770,7 @@ export default function ClientBoardPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search issues, keys, people…"
               aria-label="Search issues"
-              className="h-10 w-full rounded-lg border-2 border-[#E4E4E7] bg-[#FAFAFA] pl-10 pr-10 text-sm text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:bg-[#F4F4F5] focus:border-[#388BFF] focus:bg-white"
+              className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-9 pr-9 text-[13px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:border-[#D4D4D8] hover:bg-white focus:border-[#18181B] focus:bg-white"
             />
             <kbd className="pointer-events-none absolute right-3 hidden rounded border border-[#E4E4E7] bg-white px-1.5 text-xs font-semibold text-[#71717A] sm:block">
               /
@@ -681,17 +779,49 @@ export default function ClientBoardPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <motion.button
-            type="button"
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.96 }}
-            onClick={() => openCreate(lists[0])}
-            title="Create issue (C)"
-            className="flex h-10 cursor-pointer items-center gap-1.5 rounded-lg bg-[#18181B] px-3.5 text-sm font-semibold text-white shadow-sm shadow-blue-900/20 transition-colors hover:bg-[#27272A]"
-          >
-            <Plus size={18} strokeWidth={2.5} />
-            <span className="hidden sm:inline">Create</span>
-          </motion.button>
+          {hasBoard && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(true)}
+                title="Invite people to this board"
+                className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E4E4E7] bg-white px-3 text-[13px] font-medium text-[#09090B] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#D4D4D8] hover:bg-[#FAFAFA] hover:shadow-xs active:scale-[0.98]"
+              >
+                <UserPlus size={14} className="text-[#52525B]" />
+                <span className="hidden sm:inline">Invite</span>
+              </button>
+
+              <motion.button
+                type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.97 }}
+                onClick={() => openCreate(lists[0])}
+                title="Create issue (C)"
+                className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#18181B] px-3.5 text-[13px] font-medium text-white shadow-xs transition-colors hover:bg-[#27272A]"
+              >
+                <Plus size={15} strokeWidth={2} />
+                <span className="hidden sm:inline">New issue</span>
+              </motion.button>
+            </>
+          )}
+
+          {isAdmin && (
+            <OpenInClaudeMenu
+              onOpenMcp={() => setShowMcpModal(true)}
+              getPrompt={() =>
+                buildBoardClaudePrompt({
+                  boardId: board.boardId,
+                  boardName: board.clientName,
+                  lists,
+                  cards: board.cards,
+                  url:
+                    typeof window !== "undefined"
+                      ? `${window.location.origin}/client/board?boardId=${encodeURIComponent(board.boardId)}`
+                      : undefined,
+                })
+              }
+            />
+          )}
 
           {isAdmin && (
             <Link
@@ -728,22 +858,90 @@ export default function ClientBoardPage() {
       {/* ========================= SIDEBAR + MAIN ========================= */}
       <div className="flex flex-1 flex-col lg:flex-row">
         <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:border-r lg:border-b-0">
-          <div className="overflow-y-auto p-3">
-            {/* Project */}
-            <div className="flex items-center gap-3 px-1 py-1">
-              <div
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-sm font-bold text-white"
-                style={{ background: avatarColor(board.clientName) }}
-              >
-                {initials(board.clientName)}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+            {/* Project / Workspace Board Switcher */}
+            {isAdmin ? (
+              <div className="flex items-center gap-2.5 px-1 py-1">
+                <div
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white"
+                  style={{ background: avatarColor(board.clientName) }}
+                >
+                  {initials(board.clientName)}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-semibold text-[#09090B]">{board.clientName}</p>
+                  <p className="text-[11px] text-[#71717A]">
+                    {keyPrefix} · Admin view
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <p className="truncate text-[15px] font-semibold text-[#09090B]">{board.clientName}</p>
-                <p className="text-xs text-[#71717A]">
-                  {keyPrefix} · {isAdmin ? "Admin view" : "Software project"}
-                </p>
+            ) : (
+              <div ref={boardMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setBoardMenuOpen((v) => !v)}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-transparent px-1.5 py-1.5 text-left transition-all duration-150 hover:border-[#E4E4E7] hover:bg-[#FAFAFA] active:scale-[0.99]"
+                >
+                  <div
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white shadow-xs"
+                    style={{ background: avatarColor(board.clientName) }}
+                  >
+                    {initials(board.clientName)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[13px] font-semibold text-[#09090B]">{board.clientName}</p>
+                    <p className="truncate text-[11px] text-[#71717A]">
+                      {hasBoard
+                        ? `${keyPrefix} · ${availableBoards.length} ${availableBoards.length === 1 ? "board" : "boards"}`
+                        : "0 boards assigned"}
+                    </p>
+                  </div>
+                  <ChevronsUpDown size={14} className="shrink-0 text-[#71717A]" />
+                </button>
+
+                <AnimatePresence>
+                  {boardMenuOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                      transition={{ duration: 0.14 }}
+                      className="absolute left-0 right-0 z-40 mt-1.5 rounded-xl border border-[#E4E4E7] bg-white p-1.5 shadow-lg"
+                    >
+                      <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
+                        Your boards
+                      </p>
+                      <div className="max-h-52 space-y-0.5 overflow-y-auto overscroll-contain" data-lenis-prevent>
+                        {availableBoards.map((b) => {
+                          const active = b.boardId === board.boardId;
+                          return (
+                            <button
+                              key={b.boardId}
+                              type="button"
+                              onClick={() => switchBoard(b.boardId)}
+                              className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors ${
+                                active
+                                  ? "bg-[#F4F4F5] font-semibold text-[#09090B]"
+                                  : "font-medium text-[#52525B] hover:bg-[#FAFAFA] hover:text-[#09090B]"
+                              }`}
+                            >
+                              <span
+                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold text-white"
+                                style={{ background: avatarColor(b.clientName) }}
+                              >
+                                {initials(b.clientName)}
+                              </span>
+                              <span className="flex-1 truncate">{b.clientName}</span>
+                              {active && <Check size={13} className="shrink-0 text-[#09090B]" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
-            </div>
+            )}
 
             {isAdmin && availableBoards.length > 0 && (
               <div className="mt-3 lg:hidden">
@@ -777,30 +975,28 @@ export default function ClientBoardPage() {
             <nav className="space-y-0.5">
               {navItems.map((item) => {
                 const active = view === item.id;
+                const locked = !hasBoard && item.id !== "dashboard";
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setView(item.id)}
-                    className={`relative flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition ${
-                      active ? "text-[#18181B]" : "text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                    disabled={locked}
+                    title={locked ? "Assign a board to unlock" : undefined}
+                    onClick={() => !locked && setView(item.id)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all duration-150 ${
+                      locked
+                        ? "cursor-not-allowed opacity-40 text-[#71717A]"
+                        : active
+                          ? "cursor-pointer bg-[#F4F4F5] font-semibold text-[#09090B] active:scale-[0.98]"
+                          : "cursor-pointer font-medium text-[#52525B] hover:bg-[#F4F4F5]/80 hover:text-[#09090B] active:scale-[0.98]"
                     }`}
                   >
-                    {active && (
-                      <motion.span
-                        layoutId="nav-active"
-                        transition={SPRING}
-                        className="absolute inset-0 rounded-lg bg-[#F4F4F5]"
-                      >
-                        <span className="absolute top-2 bottom-2 left-0 w-1 rounded-r-full bg-[#18181B]" />
-                      </motion.span>
-                    )}
-                    <span className="relative">{item.icon}</span>
-                    <span className="relative flex-1">{item.label}</span>
+                    <span className={active ? "text-[#09090B]" : "text-[#71717A]"}>{item.icon}</span>
+                    <span className="flex-1 truncate">{item.label}</span>
                     {item.count !== undefined && (
                       <span
-                        className={`relative rounded-full px-2 py-0.5 text-xs font-semibold ${
-                          active ? "bg-[#18181B] text-white" : "bg-[#F4F4F5] text-[#52525B]"
+                        className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
+                          active ? "bg-[#E4E4E7] text-[#09090B]" : "text-[#71717A]"
                         }`}
                       >
                         {item.count}
@@ -811,61 +1007,93 @@ export default function ClientBoardPage() {
               })}
             </nav>
 
-            <SidebarHeading>Quick filters</SidebarHeading>
-            <div className="space-y-0.5">
-              {filterItems.map((f) => {
-                const active = quickFilter === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setQuickFilter(f.id)}
-                    className={`flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
-                      active
-                        ? "bg-[#09090B] text-white shadow-sm"
-                        : "text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#09090B]"
-                    }`}
-                  >
-                    <span style={!active && f.tone ? { color: f.tone } : undefined}>{f.icon}</span>
-                    <span className="flex-1">{f.label}</span>
-                    <span
-                      className={`text-xs font-semibold ${
-                        active ? "text-white/80" : f.tone && filterCounts[f.id] > 0 ? "text-[#C9372C]" : "text-[#71717A]"
-                      }`}
-                    >
-                      {filterCounts[f.id]}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
             <SidebarHeading>Progress</SidebarHeading>
-            <div className="rounded-xl border border-[#E4E4E7] p-3">
-              <div className="flex items-baseline justify-between">
-                <span className="text-sm font-medium text-[#52525B]">Completed</span>
-                <span className="text-sm font-bold text-[#1F845A]">{completionPct}%</span>
-              </div>
-              <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#F4F4F5]">
-                <motion.div
-                  className="h-full rounded-full bg-[#22A06B]"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${completionPct}%` }}
-                  transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-                />
-              </div>
-              <p className="mt-2 text-xs text-[#71717A]">
-                {doneCount} of {activeCards.length} issues done
-              </p>
-            </div>
+            {(() => {
+              const allClientBoards = !isAdmin && data.allBoards && data.allBoards.length > 1 ? data.allBoards : null;
+              const progTotal = allClientBoards
+                ? allClientBoards.reduce((sum, b) => sum + b.cards.filter((c) => !c.archived).length, 0)
+                : activeCards.length;
+              const progDone = allClientBoards
+                ? allClientBoards.reduce((sum, b) => {
+                    const dl = b.lists.find((l) => l.toLowerCase() === "done") || "Done";
+                    return sum + b.cards.filter((c) => !c.archived && c.list === dl).length;
+                  }, 0)
+                : doneCount;
+              const progPct = progTotal > 0 ? Math.round((progDone / progTotal) * 100) : 0;
+              return (
+                <div className="rounded-xl border border-[#E4E4E7] p-3">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-[13px] font-medium text-[#52525B]">
+                      {allClientBoards ? "All boards" : "Completed"}
+                    </span>
+                    <span className="text-[13px] font-bold text-[#1F845A]">{progPct}%</span>
+                  </div>
+                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#F4F4F5]">
+                    <motion.div
+                      className="h-full rounded-full bg-[#22A06B]"
+                      initial={{ width: 0 }}
+                      animate={{ width: `${progPct}%` }}
+                      transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
+                    />
+                  </div>
+                  <p className="mt-2 text-[11px] text-[#71717A]">
+                    {progDone} of {progTotal} issues done
+                  </p>
+                </div>
+              );
+            })()}
+
+            {!isAdmin && availableBoards.length > 0 && (
+              <>
+                <div className="mt-5 mb-1.5 flex items-center justify-between px-2.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                    Your boards
+                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  {availableBoards.map((b) => {
+                    const active = b.boardId === board.boardId;
+                    return (
+                      <button
+                        key={b.boardId}
+                        type="button"
+                        onClick={() => switchBoard(b.boardId)}
+                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all duration-150 active:scale-[0.98] ${
+                          active
+                            ? "bg-[#F4F4F5] font-semibold text-[#09090B]"
+                            : "font-medium text-[#52525B] hover:bg-[#F4F4F5]/80 hover:text-[#09090B]"
+                        }`}
+                      >
+                        <span
+                          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold text-white"
+                          style={{ background: avatarColor(b.clientName) }}
+                        >
+                          {initials(b.clientName)}
+                        </span>
+                        <span className="flex-1 truncate">{b.clientName}</span>
+                        {b.totalCards !== undefined && (
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums ${
+                              active ? "bg-[#E4E4E7] text-[#09090B]" : "text-[#71717A]"
+                            }`}
+                          >
+                            {b.totalCards}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
             </div>
           </div>
 
-          <div className="hidden items-center gap-3 border-t border-[#E4E4E7] p-3 lg:flex">
-            <Avatar name={user.name} size={32} />
+          <div className="hidden items-center gap-2.5 border-t border-[#E4E4E7] p-3 lg:flex">
+            <Avatar name={user.name} size={30} />
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-[#09090B]">{user.name}</p>
-              <p className="truncate text-xs capitalize text-[#71717A]">
+              <p className="truncate text-[13px] font-semibold text-[#09090B]">{user.name}</p>
+              <p className="truncate text-[11px] capitalize text-[#71717A]">
                 {user.role} · {board.boardId}
               </p>
             </div>
@@ -900,45 +1128,25 @@ export default function ClientBoardPage() {
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
                   transition={{ duration: 0.18 }}
-                  className="mt-1 text-2xl font-bold tracking-tight text-[#09090B] sm:text-[28px]"
+                  className="mt-1 text-[22px] font-semibold tracking-tight text-[#09090B] sm:text-2xl"
                 >
                   {viewTitle}
                 </motion.h1>
               </AnimatePresence>
-              {view === "dashboard" && (
-                <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-[#71717A]">
-                  <span className="font-medium text-[#09090B]">
-                    {activeCards.length - doneCount} open
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {doneCount} done ({completionPct}%)
-                  </span>
-                  {overdueCount > 0 && (
-                    <>
-                      <span>·</span>
-                      <span className="font-medium text-[#DC2626]">{overdueCount} overdue</span>
-                    </>
-                  )}
-                  {nowDate && (
-                    <>
-                      <span>·</span>
-                      <span className="tabular-nums text-[#71717A]">
-                        {nowDate.toLocaleDateString(undefined, {
-                          weekday: "short",
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}{" "}
-                        ·{" "}
-                        {nowDate.toLocaleTimeString(undefined, {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                          second: "2-digit",
-                        })}
-                      </span>
-                    </>
-                  )}
+              {view === "dashboard" && nowDate && (
+                <p className="mt-1 text-xs tabular-nums text-[#71717A]">
+                  {nowDate.toLocaleDateString(undefined, {
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })}{" "}
+                  ·{" "}
+                  {nowDate.toLocaleTimeString(undefined, {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  })}
                 </p>
               )}
             </div>
@@ -946,26 +1154,35 @@ export default function ClientBoardPage() {
             <div className="flex flex-wrap items-center gap-3">
               {/* View switcher */}
               <div className="flex rounded-lg bg-[#F4F4F5]/70 p-1">
-                {navItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setView(item.id)}
-                    className={`relative flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
-                      view === item.id ? "text-[#09090B]" : "text-[#71717A] hover:text-[#09090B]"
-                    }`}
-                  >
-                    {view === item.id && (
-                      <motion.span
-                        layoutId="view-pill"
-                        transition={SPRING}
-                        className="absolute inset-0 rounded-md bg-white shadow-sm"
-                      />
-                    )}
-                    <span className="relative">{item.icon}</span>
-                    <span className="relative hidden sm:inline">{item.label}</span>
-                  </button>
-                ))}
+                {navItems.map((item) => {
+                  const locked = !hasBoard && item.id !== "dashboard";
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      disabled={locked}
+                      title={locked ? "Assign a board to unlock" : undefined}
+                      onClick={() => !locked && setView(item.id)}
+                      className={`relative flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
+                        locked
+                          ? "cursor-not-allowed opacity-40 text-[#71717A]"
+                          : view === item.id
+                            ? "cursor-pointer text-[#09090B]"
+                            : "cursor-pointer text-[#71717A] hover:text-[#09090B]"
+                      }`}
+                    >
+                      {view === item.id && (
+                        <motion.span
+                          layoutId="view-pill"
+                          transition={SPRING}
+                          className="absolute inset-0 rounded-md bg-white shadow-sm"
+                        />
+                      )}
+                      <span className="relative">{item.icon}</span>
+                      <span className="relative hidden sm:inline">{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -979,7 +1196,7 @@ export default function ClientBoardPage() {
                   key={f.id}
                   type="button"
                   onClick={() => setQuickFilter(quickFilter === f.id ? "all" : f.id)}
-                  className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition ${
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.98] ${
                     quickFilter === f.id
                       ? "border-[#18181B] bg-[#F4F4F5] text-[#27272A]"
                       : "border-[#E4E4E7] bg-white text-[#52525B] hover:border-[#B3B9C4] hover:bg-[#FAFAFA]"
@@ -1093,50 +1310,132 @@ export default function ClientBoardPage() {
 
           {/* =========================== VIEW: DASHBOARD =========================== */}
           {view === "dashboard" && (() => {
-            const myTasks = activeCards.filter(
-              (c) => c.assignee?.userId === user.id && c.list !== doneList
-            );
-            const dueTasks = activeCards
-              .filter((c) => c.dueDate && c.list !== doneList)
-              .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
-            const inProgressList =
-              lists.find((l) => l.toLowerCase() === "in progress") || lists[1] || lists[0];
-            const inProgressCount = activeCards.filter((c) => c.list === inProgressList).length;
+            const combinedBoards =
+              !isAdmin && data.allBoards && data.allBoards.length > 0
+                ? data.allBoards
+                : [{ boardId: board.boardId, clientName: board.clientName, lists, cards: board.cards }];
+            const isMultiBoard = combinedBoards.length > 1;
+
+            const combinedEntries = combinedBoards.flatMap((b) => {
+              const bLists = b.lists.length ? b.lists : [...DEFAULT_LISTS];
+              const bDoneList = bLists.find((l) => l.toLowerCase() === "done") || "Done";
+              const bInProgList = bLists.find((l) => l.toLowerCase() === "in progress") || bLists[1] || bLists[0];
+              const prefix =
+                b.boardId.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase() || "TASK";
+              return b.cards
+                .map((c, idx) => ({ card: c, key: `${prefix}-${idx + 1}`, b }))
+                .filter((x) => !x.card.archived)
+                .map((x) => ({
+                  ...x,
+                  isDone: x.card.list === bDoneList,
+                  isInProgress: x.card.list === bInProgList,
+                  isOverdue: Boolean(x.card.dueDate && x.card.dueDate < today && x.card.list !== bDoneList),
+                }));
+            });
+
+            const dashTotal = combinedEntries.length;
+            const dashDone = combinedEntries.filter((e) => e.isDone).length;
+            const dashInProgress = combinedEntries.filter((e) => e.isInProgress).length;
+            const dashOverdue = combinedEntries.filter((e) => e.isOverdue).length;
+            const dashPct = dashTotal > 0 ? Math.round((dashDone / dashTotal) * 100) : 0;
+
+            const myTasks = combinedEntries.filter((e) => e.card.assignee?.userId === user.id && !e.isDone);
+            const dueTasks = combinedEntries
+              .filter((e) => e.card.dueDate && !e.isDone)
+              .sort((a, b) => (a.card.dueDate || "9999").localeCompare(b.card.dueDate || "9999"));
+
+            const combinedActivity = combinedEntries
+              .flatMap(({ card: c, key, b }) => [
+                ...(c.comments || []).map((cm) => ({
+                  id: `${b.boardId}-${cm.id}`,
+                  boardId: b.boardId,
+                  boardName: b.clientName,
+                  cardId: c.id,
+                  cardKey: key,
+                  kind: "comment" as const,
+                  actorName: cm.authorName,
+                  text: cm.body,
+                  timestamp: cm.createdAt,
+                })),
+                ...(c.history || []).map((h) => ({
+                  id: `${b.boardId}-${h.id}`,
+                  boardId: b.boardId,
+                  boardName: b.clientName,
+                  cardId: c.id,
+                  cardKey: key,
+                  kind: "history" as const,
+                  actorName: h.actorName,
+                  text: h.details,
+                  timestamp: h.timestamp,
+                })),
+              ])
+              .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
 
             return (
               <div className="space-y-4">
+                {!hasBoard && (
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E4E4E7] bg-white p-5">
+                    <div className="flex items-start gap-3.5">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B]">
+                        <Inbox size={18} />
+                      </div>
+                      <div>
+                        <h2 className="text-sm font-semibold text-[#09090B]">No boards assigned yet</h2>
+                        <p className="mt-0.5 text-xs text-[#71717A]">
+                          Your account is active, but no project boards are assigned to you right now. Contact your administrator to unlock Board, Issues, and Reports.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => window.location.reload()}
+                      className="h-8 shrink-0 cursor-pointer rounded-lg border border-[#E4E4E7] bg-white px-3 text-xs font-medium text-[#09090B] transition hover:bg-[#FAFAFA]"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                   <StatCard
                     icon={<Layers size={16} />}
                     label="Total tasks"
-                    value={activeCards.length}
-                    onClick={() => {
-                      setQuickFilter("all");
-                      setAssigneeFilter([]);
-                      setView("issues");
-                    }}
+                    value={dashTotal}
+                    onClick={
+                      hasBoard
+                        ? () => {
+                            setQuickFilter("all");
+                            setAssigneeFilter([]);
+                            setView("issues");
+                          }
+                        : undefined
+                    }
                   />
                   <StatCard
                     icon={<Clock size={16} />}
                     label="In progress"
-                    value={inProgressCount}
-                    onClick={() => setView("kanban")}
+                    value={dashInProgress}
+                    onClick={hasBoard ? () => setView("kanban") : undefined}
                   />
                   <StatCard
                     icon={<CheckCircle2 size={16} />}
                     label="Completed"
-                    value={doneCount}
-                    onClick={() => setView("kanban")}
+                    value={dashDone}
+                    onClick={hasBoard ? () => setView("kanban") : undefined}
                   />
                   <StatCard
                     icon={<AlarmClock size={16} />}
                     label="Overdue"
-                    value={overdueCount}
-                    color={overdueCount > 0 ? "#C9372C" : undefined}
-                    onClick={() => {
-                      setQuickFilter("overdue");
-                      setView("issues");
-                    }}
+                    value={dashOverdue}
+                    color={dashOverdue > 0 ? "#C9372C" : undefined}
+                    onClick={
+                      hasBoard
+                        ? () => {
+                            setQuickFilter("overdue");
+                            setView("issues");
+                          }
+                        : undefined
+                    }
                   />
                 </div>
 
@@ -1147,16 +1446,18 @@ export default function ClientBoardPage() {
                         <h2 className="text-sm font-semibold text-[#09090B]">
                           Your open tasks ({myTasks.length})
                         </h2>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCreateList(lists[0] || "To do");
-                            setShowCreateModal(true);
-                          }}
-                          className="cursor-pointer rounded-md bg-[#18181B] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#27272A]"
-                        >
-                          + New request
-                        </button>
+                        {hasBoard && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreateList(lists[0] || "To do");
+                              setShowCreateModal(true);
+                            }}
+                            className="cursor-pointer rounded-md bg-[#18181B] px-2.5 py-1 text-xs font-medium text-white transition-all duration-150 hover:-translate-y-0.5 hover:bg-[#27272A] hover:shadow-xs active:scale-[0.98]"
+                          >
+                            + New request
+                          </button>
+                        )}
                       </div>
 
                       {myTasks.length === 0 ? (
@@ -1164,28 +1465,30 @@ export default function ClientBoardPage() {
                           <p className="text-xs text-[#71717A]">
                             No open tasks assigned to you right now.
                           </p>
-                          <button
-                            type="button"
-                            onClick={() => setView("kanban")}
-                            className="mt-2 cursor-pointer text-xs font-medium text-[#09090B] underline"
-                          >
-                            View all {activeCards.length} tasks on the board →
-                          </button>
+                          {hasBoard && (
+                            <button
+                              type="button"
+                              onClick={() => setView("kanban")}
+                              className="mt-2 cursor-pointer text-xs font-medium text-[#09090B] underline"
+                            >
+                              View all {dashTotal} tasks on your {isMultiBoard ? "boards" : "board"} →
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <div className="mt-2 divide-y divide-[#E4E4E7]">
-                          {myTasks.slice(0, 6).map((c) => (
+                          {myTasks.slice(0, 6).map(({ card: c, key, b }) => (
                             <button
-                              key={c.id}
+                              key={`${b.boardId}-${c.id}`}
                               type="button"
-                              onClick={() => setSelectedCardId(c.id)}
+                              onClick={() => switchBoard(b.boardId, c.id)}
                               className="flex w-full cursor-pointer items-center justify-between gap-3 rounded px-1 py-2.5 text-left transition-colors hover:bg-[#FAFAFA]"
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-2">
                                   <PriorityIcon priority={c.priority} />
                                   <span className="font-mono text-[11px] font-medium text-[#71717A]">
-                                    {cardKeyMap.get(c.id)}
+                                    {key}
                                   </span>
                                   <span className="truncate text-sm font-medium text-[#09090B]">
                                     {c.title}
@@ -1193,6 +1496,11 @@ export default function ClientBoardPage() {
                                 </div>
                               </div>
                               <div className="flex shrink-0 items-center gap-2">
+                                {isMultiBoard && (
+                                  <span className="hidden rounded border border-[#E4E4E7] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#71717A] sm:inline">
+                                    {b.clientName}
+                                  </span>
+                                )}
                                 <DueChip
                                   dueDate={c.dueDate}
                                   dueLabel={c.dueLabel}
@@ -1213,33 +1521,34 @@ export default function ClientBoardPage() {
                       <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
                         <h2 className="text-sm font-semibold text-[#09090B]">Recent updates</h2>
                         <span className="text-xs text-[#71717A]">
-                          {allBoardActivity.length} total
+                          {combinedActivity.length} total
                         </span>
                       </div>
-                      {allBoardActivity.length === 0 ? (
+                      {combinedActivity.length === 0 ? (
                         <p className="py-6 text-center text-xs text-[#71717A]">No activity yet.</p>
                       ) : (
                         <div className="mt-2 divide-y divide-[#E4E4E7]">
-                          {allBoardActivity.slice(0, 6).map((item) => (
+                          {combinedActivity.slice(0, 6).map((item) => (
                             <button
                               key={item.id}
                               type="button"
-                              onClick={() => setSelectedCardId(item.cardId)}
+                              onClick={() => switchBoard(item.boardId, item.cardId)}
                               className="flex w-full cursor-pointer items-start justify-between gap-3 rounded px-1 py-2.5 text-left text-xs hover:bg-[#FAFAFA]"
                             >
                               <div className="min-w-0 flex-1">
                                 <p className="text-[#09090B]">
                                   <span className="font-medium">{item.actorName}</span>{" "}
                                   <span className="text-[#71717A]">
-                                    {item.kind === "comment"
-                                      ? "commented on"
-                                      : item.kind === "worklog"
-                                      ? "logged work on"
-                                      : "updated"}
+                                    {item.kind === "comment" ? "commented on" : "updated"}
                                   </span>{" "}
                                   <span className="font-mono text-[11px] font-medium">
                                     {item.cardKey}
                                   </span>
+                                  {isMultiBoard && (
+                                    <span className="ml-1.5 text-[11px] text-[#71717A]">
+                                      · {item.boardName}
+                                    </span>
+                                  )}
                                 </p>
                                 <p className="mt-0.5 truncate text-[#52525B]">{item.text}</p>
                               </div>
@@ -1256,54 +1565,103 @@ export default function ClientBoardPage() {
                   <div className="space-y-4 lg:col-span-5">
                     <Panel>
                       <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-semibold text-[#09090B]">Project progress</h2>
+                        <h2 className="text-sm font-semibold text-[#09090B]">
+                          {isMultiBoard ? `All boards progress (${combinedBoards.length})` : "Project progress"}
+                        </h2>
                         <span className="text-xs font-medium tabular-nums text-[#16A34A]">
-                          {completionPct}% done
+                          {dashPct}% done
                         </span>
                       </div>
 
                       <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-[#F4F4F5]">
-                        {lists.map((l) => {
-                          const count = activeCards.filter((c) => c.list === l).length;
-                          if (!count) return null;
-                          const pct = (count / (activeCards.length || 1)) * 100;
-                          return (
-                            <div
-                              key={l}
-                              style={{ width: `${pct}%`, background: listTheme(l).color }}
-                              title={`${l}: ${count}`}
-                            />
-                          );
-                        })}
+                        {isMultiBoard ? (
+                          <div
+                            style={{ width: `${dashPct}%`, background: "#16A34A" }}
+                            title={`${dashDone} of ${dashTotal} done`}
+                          />
+                        ) : (
+                          lists.map((l) => {
+                            const count = activeCards.filter((c) => c.list === l).length;
+                            if (!count) return null;
+                            const pct = (count / (activeCards.length || 1)) * 100;
+                            return (
+                              <div
+                                key={l}
+                                style={{ width: `${pct}%`, background: listTheme(l).color }}
+                                title={`${l}: ${count}`}
+                              />
+                            );
+                          })
+                        )}
                       </div>
 
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {lists.map((l) => {
-                          const theme = listTheme(l);
-                          const count = activeCards.filter((c) => c.list === l).length;
-                          return (
-                            <span
-                              key={l}
-                              className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] px-2 py-1 text-xs font-medium"
-                              style={{ background: theme.soft, color: theme.text }}
-                            >
+                      {isMultiBoard ? (
+                        <div className="mt-3 space-y-2">
+                          {combinedBoards.map((b) => {
+                            const bActive = b.cards.filter((c) => !c.archived);
+                            const bDoneList = b.lists.find((l) => l.toLowerCase() === "done") || "Done";
+                            const bDone = bActive.filter((c) => c.list === bDoneList).length;
+                            const bPct = bActive.length > 0 ? Math.round((bDone / bActive.length) * 100) : 0;
+                            return (
+                              <button
+                                key={b.boardId}
+                                type="button"
+                                onClick={() => {
+                                  switchBoard(b.boardId);
+                                  setView("kanban");
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#F4F4F5] bg-[#FAFAFA] px-2.5 py-2 text-left text-xs transition hover:border-[#E4E4E7] hover:bg-white"
+                              >
+                                <span className="flex min-w-0 items-center gap-2 font-medium text-[#09090B]">
+                                  <span
+                                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold text-white"
+                                    style={{ background: avatarColor(b.clientName) }}
+                                  >
+                                    {initials(b.clientName)}
+                                  </span>
+                                  <span className="truncate">{b.clientName}</span>
+                                </span>
+                                <span className="shrink-0 tabular-nums text-[#52525B]">
+                                  {bDone}/{bActive.length} done ({bPct}%)
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          {lists.map((l) => {
+                            const theme = listTheme(l);
+                            const count = activeCards.filter((c) => c.list === l).length;
+                            return (
                               <span
-                                className="h-2 w-2 shrink-0 rounded-full"
-                                style={{ background: theme.color }}
-                                aria-hidden
-                              />
-                              {l}
-                              <span className="rounded bg-white/80 px-1 tabular-nums">{count}</span>
-                            </span>
-                          );
-                        })}
-                      </div>
+                                key={l}
+                                className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] px-2 py-1 text-xs font-medium"
+                                style={{ background: theme.soft, color: theme.text }}
+                              >
+                                <span
+                                  className="h-2 w-2 shrink-0 rounded-full"
+                                  style={{ background: theme.color }}
+                                  aria-hidden
+                                />
+                                {l}
+                                <span className="rounded bg-white/80 px-1 tabular-nums">{count}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       <div className="mt-4 border-t border-[#E4E4E7] pt-3">
                         <button
                           type="button"
-                          onClick={() => setView("kanban")}
-                          className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#18181B] px-3 py-2 text-xs font-semibold text-white hover:bg-[#27272A]"
+                          disabled={!hasBoard}
+                          onClick={() => hasBoard && setView("kanban")}
+                          className={`flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-all duration-150 ${
+                            hasBoard
+                              ? "cursor-pointer bg-[#18181B] text-white hover:-translate-y-0.5 hover:bg-[#27272A] hover:shadow-xs active:scale-[0.98]"
+                              : "cursor-not-allowed bg-[#F4F4F5] text-[#A1A1AA]"
+                          }`}
                         >
                           Open Kanban board <ArrowRight size={14} />
                         </button>
@@ -1322,17 +1680,18 @@ export default function ClientBoardPage() {
                         </p>
                       ) : (
                         <div className="mt-2 space-y-2">
-                          {dueTasks.slice(0, 6).map((c) => (
+                          {dueTasks.slice(0, 6).map(({ card: c, key, b }) => (
                             <button
-                              key={c.id}
+                              key={`${b.boardId}-${c.id}`}
                               type="button"
-                              onClick={() => setSelectedCardId(c.id)}
-                              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2 text-left text-xs hover:border-[#A1A1AA]"
+                              onClick={() => switchBoard(b.boardId, c.id)}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2 text-left text-xs transition hover:border-[#A1A1AA]"
                             >
                               <div className="min-w-0 flex-1">
                                 <p className="truncate font-medium text-[#09090B]">{c.title}</p>
                                 <p className="text-[11px] text-[#71717A]">
-                                  {cardKeyMap.get(c.id)} · {c.list}
+                                  {key} · {c.list}
+                                  {isMultiBoard ? ` · ${b.clientName}` : ""}
                                 </p>
                               </div>
                               <DueChip
@@ -1450,7 +1809,7 @@ export default function ClientBoardPage() {
                                   setRenameValue(listName);
                                 }}
                                 title="Double-click to rename"
-                                className="cursor-text truncate text-sm font-bold uppercase tracking-wide"
+                                className="cursor-text truncate text-xs font-semibold uppercase tracking-wider"
                                 style={{ color: theme.text }}
                               >
                                 {listName}
@@ -1459,7 +1818,7 @@ export default function ClientBoardPage() {
                                 key={columnCards.length}
                                 initial={{ scale: 1.4 }}
                                 animate={{ scale: 1 }}
-                                className="rounded-full px-2 py-0.5 text-xs font-bold"
+                                className="rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums"
                                 style={{ background: "white", color: theme.text }}
                               >
                                 {columnCards.length}
@@ -1591,7 +1950,13 @@ export default function ClientBoardPage() {
                                 initial={{ opacity: 0, y: 6 }}
                                 animate={{ opacity: 1, y: 0 }}
                                 exit={{ opacity: 0, y: 6 }}
-                                onSubmit={(e) => handleCreateCard(e, listName)}
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  if (!newTitle.trim()) return;
+                                  setCreateList(listName);
+                                  setAddingInList(null);
+                                  setShowCreateModal(true);
+                                }}
                                 className="space-y-2"
                               >
                                 <textarea
@@ -1600,11 +1965,14 @@ export default function ClientBoardPage() {
                                   onKeyDown={(e) => {
                                     if (e.key === "Enter" && !e.shiftKey) {
                                       e.preventDefault();
-                                      e.currentTarget.form?.requestSubmit();
+                                      if (!newTitle.trim()) return;
+                                      setCreateList(listName);
+                                      setAddingInList(null);
+                                      setShowCreateModal(true);
                                     }
                                     if (e.key === "Escape") setAddingInList(null);
                                   }}
-                                  placeholder="What needs to be done?"
+                                  placeholder="Enter title, then edit details…"
                                   rows={2}
                                   className="w-full resize-none rounded-lg border-2 border-[#388BFF] bg-white px-3 py-2 text-sm text-[#09090B] shadow-sm outline-none placeholder:text-[#A1A1AA]"
                                   autoFocus
@@ -1612,10 +1980,10 @@ export default function ClientBoardPage() {
                                 <div className="flex items-center gap-2">
                                   <button
                                     type="submit"
-                                    disabled={saving || !newTitle.trim()}
-                                    className="cursor-pointer rounded-lg bg-[#18181B] px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-50"
+                                    disabled={!newTitle.trim()}
+                                    className="cursor-pointer rounded-lg bg-[#18181B] px-3.5 py-1.5 text-sm font-semibold text-white transition-all duration-150 hover:-translate-y-0.5 hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
                                   >
-                                    {saving ? "Adding…" : "Add issue"}
+                                    Continue →
                                   </button>
                                   <button
                                     type="button"
@@ -1629,7 +1997,7 @@ export default function ClientBoardPage() {
                                     <X size={18} />
                                   </button>
                                   <span className="ml-auto hidden text-xs text-[#71717A] sm:inline">
-                                    Enter to add
+                                    Enter for details
                                   </span>
                                 </div>
                               </motion.form>
@@ -1668,12 +2036,12 @@ export default function ClientBoardPage() {
                       <IconBadge color="#18181B" soft="#F4F4F5">
                         <Activity size={17} />
                       </IconBadge>
-                      <h2 className="text-base font-bold text-[#09090B]">Activity</h2>
+                      <h2 className="text-sm font-semibold text-[#09090B]">Activity</h2>
                     </div>
                     <button
                       type="button"
                       onClick={() => setBoardActivityNewest((v) => !v)}
-                      className="cursor-pointer rounded-md px-2 py-1 text-sm font-medium text-[#52525B] transition hover:bg-[#F4F4F5]"
+                      className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-[#52525B] transition hover:bg-[#F4F4F5]"
                     >
                       {boardActivityNewest ? "Newest first ↓" : "Oldest first ↑"}
                     </button>
@@ -1695,7 +2063,7 @@ export default function ClientBoardPage() {
                         key={t.id}
                         type="button"
                         onClick={() => setBoardActivityTab(t.id)}
-                        className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
+                        className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
                           boardActivityTab === t.id
                             ? "text-white"
                             : "bg-[#F4F4F5] text-[#52525B] hover:bg-[#E4E4E7]"
@@ -1714,7 +2082,10 @@ export default function ClientBoardPage() {
                     ))}
                   </div>
 
-                  <div className="mt-3 max-h-96 space-y-2 overflow-y-auto pr-1">
+                  <div
+                    className="mt-3 max-h-96 space-y-2 overflow-y-auto overscroll-contain pr-1"
+                    data-lenis-prevent
+                  >
                     {filteredBoardActivity.length === 0 ? (
                       <EmptyState icon={<Activity size={22} />} text="No activity in this tab yet." />
                     ) : (
@@ -1773,7 +2144,7 @@ export default function ClientBoardPage() {
                     <div className="flex items-center gap-4">
                       <ProgressRing pct={completionPct} />
                       <div className="min-w-0">
-                        <h2 className="text-base font-bold text-[#09090B]">Project health</h2>
+                        <h2 className="text-sm font-semibold text-[#09090B]">Project health</h2>
                         <p className="text-sm text-[#71717A]">
                           {doneCount} of {activeCards.length} issues complete
                         </p>
@@ -1791,9 +2162,9 @@ export default function ClientBoardPage() {
                       <IconBadge color="#52525B" soft="#F4F4F5">
                         <Clock size={17} />
                       </IconBadge>
-                      <h3 className="text-base font-bold text-[#09090B]">Upcoming due dates</h3>
+                      <h3 className="text-sm font-semibold text-[#09090B]">Upcoming due dates</h3>
                     </div>
-                    <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+                    <div className="mt-2 max-h-56 space-y-1 overflow-y-auto overscroll-contain" data-lenis-prevent>
                       {activeCards.filter((c) => c.dueDate || c.dueLabel).length === 0 ? (
                         <EmptyState
                           icon={<Clock size={22} />}
@@ -1840,8 +2211,8 @@ export default function ClientBoardPage() {
               animate={{ opacity: 1, y: 0 }}
               className="grid grid-cols-1 gap-5 lg:grid-cols-12"
             >
-              <div className="max-h-[78vh] overflow-y-auto rounded-xl border border-[#E4E4E7] bg-white p-2 shadow-sm lg:col-span-4">
-                <p className="px-2 pt-1 pb-2 text-xs font-bold uppercase tracking-wider text-[#71717A]">
+              <div className="max-h-[78vh] overflow-y-auto overscroll-contain rounded-xl border border-[#E4E4E7] bg-white p-2 shadow-sm lg:col-span-4" data-lenis-prevent>
+                <p className="px-2 pt-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
                   {visibleCards.length} {visibleCards.length === 1 ? "issue" : "issues"}
                 </p>
                 {visibleCards.length === 0 ? (
@@ -1864,7 +2235,7 @@ export default function ClientBoardPage() {
                             <motion.span
                               layoutId="issue-active"
                               transition={SPRING}
-                              className="absolute inset-0 rounded-lg border-2 border-[#388BFF] bg-[#F4F4F5]"
+                              className="absolute inset-0 rounded-lg border border-[#18181B] bg-[#F4F4F5]/70"
                             />
                           )}
                           <div className="relative flex items-center justify-between gap-2">
@@ -1875,13 +2246,13 @@ export default function ClientBoardPage() {
                               </span>
                             </div>
                             <span
-                              className="rounded px-2 py-0.5 text-[11px] font-bold uppercase"
+                              className="rounded px-2 py-0.5 text-[11px] font-medium"
                               style={{ background: theme.soft, color: theme.text }}
                             >
                               {c.list}
                             </span>
                           </div>
-                          <p className="relative mt-1.5 truncate text-sm font-semibold text-[#09090B]">
+                          <p className="relative mt-1.5 truncate text-[13px] font-medium text-[#09090B]">
                             {c.title}
                           </p>
                           <div className="relative mt-2 flex items-center justify-between text-xs text-[#71717A]">
@@ -2130,7 +2501,7 @@ export default function ClientBoardPage() {
                   <IconBadge color="#18181B" soft="#F4F4F5">
                     <Plus size={18} />
                   </IconBadge>
-                  <h2 id="create-issue-title" className="text-lg font-bold text-[#09090B]">
+                  <h2 id="create-issue-title" className="text-base font-semibold text-[#09090B]">
                     Create issue
                   </h2>
                 </div>
@@ -2298,6 +2669,19 @@ export default function ClientBoardPage() {
           onMutate={mutateCard}
         />
       )}
+
+      {showShareModal && (
+        <BoardShareModal
+          boardId={board.boardId}
+          boardName={board.clientName}
+          currentUserId={user.id}
+          currentUserRole={user.role}
+          onClose={() => setShowShareModal(false)}
+          onMembersChanged={() => void loadBoard(board.boardId)}
+        />
+      )}
+
+      {isAdmin && showMcpModal && <ClaudeMcpModal onClose={() => setShowMcpModal(false)} />}
 
       {/* Saving toast */}
       <AnimatePresence>

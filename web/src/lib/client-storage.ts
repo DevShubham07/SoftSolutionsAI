@@ -65,6 +65,14 @@ export interface BoardCard {
   worklogs?: CardWorklog[];
 }
 
+export interface BoardMember {
+  userId: string;
+  email: string;
+  name: string;
+  role: "owner" | "member";
+  joinedAt: string;
+}
+
 export interface BoardData {
   boardId: string;
   clientName: string;
@@ -72,6 +80,32 @@ export interface BoardData {
   version?: number;
   lists: string[];
   cards: BoardCard[];
+  members?: BoardMember[];
+}
+
+export interface BoardInvite {
+  id: string;
+  token: string;
+  boardId: string;
+  boardName: string;
+  email: string | null;
+  invitedByUserId: string;
+  invitedByName: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt?: string | null;
+  usedByUserId?: string | null;
+  revoked?: boolean;
+}
+
+export interface ApiTokenRecord {
+  id: string;
+  userId: string;
+  label: string;
+  prefix: string;
+  tokenHash: string;
+  createdAt: string;
+  lastUsedAt?: string | null;
 }
 
 export interface StoredUser {
@@ -80,6 +114,7 @@ export interface StoredUser {
   name: string;
   role: "admin" | "client";
   boardId: string | null;
+  boardIds?: string[];
   salt: string;
   passwordHash: string;
   active: boolean;
@@ -113,6 +148,10 @@ async function ensureIndexes(db: Db): Promise<void> {
     indexesPromise = (async () => {
       await db.collection<StoredUser>("users").createIndex({ email: 1 }, { unique: true });
       await db.collection<BoardData>("boards").createIndex({ boardId: 1 }, { unique: true });
+      await db.collection<BoardInvite>("board_invites").createIndex({ token: 1 }, { unique: true });
+      await db.collection<BoardInvite>("board_invites").createIndex({ boardId: 1 });
+      await db.collection<ApiTokenRecord>("api_tokens").createIndex({ tokenHash: 1 }, { unique: true });
+      await db.collection<ApiTokenRecord>("api_tokens").createIndex({ userId: 1 });
     })().catch((err) => {
       indexesPromise = null;
       throw err;
@@ -124,12 +163,16 @@ async function ensureIndexes(db: Db): Promise<void> {
 async function getCollections(): Promise<{
   users: Collection<StoredUser>;
   boards: Collection<BoardData>;
+  invites: Collection<BoardInvite>;
+  apiTokens: Collection<ApiTokenRecord>;
 }> {
   const db = await getDb();
   await ensureIndexes(db);
   return {
     users: db.collection<StoredUser>("users"),
     boards: db.collection<BoardData>("boards"),
+    invites: db.collection<BoardInvite>("board_invites"),
+    apiTokens: db.collection<ApiTokenRecord>("api_tokens"),
   };
 }
 
@@ -154,11 +197,21 @@ export async function createUser(user: StoredUser): Promise<void> {
 }
 
 export async function listAssignableUsers(boardId?: string | null): Promise<AssignableUser[]> {
-  const { users } = await getCollections();
+  const { users, boards } = await getCollections();
+  let memberIds: string[] = [];
+  if (boardId) {
+    const board = await boards.findOne({ boardId }, { projection: { _id: 0, members: 1 } });
+    memberIds = (board?.members || []).map((m) => m.userId);
+  }
   const filter = boardId
     ? {
         active: { $ne: false },
-        $or: [{ role: "admin" as const }, { role: "client" as const, boardId }],
+        $or: [
+          { role: "admin" as const },
+          { role: "client" as const, boardId },
+          { role: "client" as const, boardIds: boardId },
+          ...(memberIds.length > 0 ? [{ id: { $in: memberIds } }] : []),
+        ],
       }
     : { active: { $ne: false } };
 
@@ -316,4 +369,337 @@ export async function unlinkTelegramChat(chatId: string): Promise<number> {
     { $unset: { telegramChatId: "", telegramUsername: "" } }
   );
   return res.modifiedCount;
+}
+
+// ---------------------------------------------------------------------------
+// Board members & invites
+// ---------------------------------------------------------------------------
+
+/** Lists all boards a user can access (all boards for admin, own + invited boards for client). */
+export async function listUserBoards(user: {
+  userId: string;
+  role: "admin" | "client";
+  boardId: string | null;
+}): Promise<{ boardId: string; clientName: string }[]> {
+  if (user.role === "admin") {
+    return listClientBoards();
+  }
+  const { boards, users } = await getCollections();
+  const dbUser = await users.findOne({ id: user.userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } });
+  const idSet = new Set<string>();
+  if (dbUser?.boardId) idSet.add(dbUser.boardId);
+  for (const bId of dbUser?.boardIds || []) idSet.add(bId);
+
+  const or: Record<string, unknown>[] = [{ "members.userId": user.userId }];
+  if (idSet.size > 0) or.push({ boardId: { $in: Array.from(idSet) } });
+
+  const docs = await boards
+    .find({ $or: or }, { projection: { _id: 0, boardId: 1, clientName: 1 } })
+    .sort({ clientName: 1 })
+    .toArray();
+  return docs.map((b) => ({ boardId: b.boardId, clientName: b.clientName }));
+}
+
+/** Fetches full BoardData for every board a client user can access (for combined dashboard & sidebar counts). */
+export async function listUserBoardsFull(user: {
+  userId: string;
+  role: "admin" | "client";
+  boardId: string | null;
+}): Promise<BoardData[]> {
+  if (user.role === "admin") {
+    return listAllBoards();
+  }
+  const { boards, users } = await getCollections();
+  const dbUser = await users.findOne({ id: user.userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } });
+  const idSet = new Set<string>();
+  if (dbUser?.boardId) idSet.add(dbUser.boardId);
+  for (const bId of dbUser?.boardIds || []) idSet.add(bId);
+
+  const or: Record<string, unknown>[] = [{ "members.userId": user.userId }];
+  if (idSet.size > 0) or.push({ boardId: { $in: Array.from(idSet) } });
+
+  return boards
+    .find({ $or: or }, { projection: { _id: 0 } })
+    .sort({ clientName: 1 })
+    .toArray();
+}
+
+/** Checks whether a user has access to the given boardId. */
+export async function userCanAccessBoard(
+  user: { userId: string; role: "admin" | "client"; boardId: string | null },
+  boardId: string
+): Promise<boolean> {
+  if (user.role === "admin") return true;
+  const { boards, users } = await getCollections();
+  const [board, dbUser] = await Promise.all([
+    boards.findOne({ boardId, "members.userId": user.userId }, { projection: { _id: 1 } }),
+    users.findOne({ id: user.userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } }),
+  ]);
+  if (board) return true;
+  if (dbUser?.boardId === boardId) return true;
+  return Boolean(dbUser?.boardIds?.includes(boardId));
+}
+
+/** Returns merged board members (explicit board.members + legacy users with user.boardId === boardId). */
+export async function listBoardMembers(boardId: string): Promise<BoardMember[]> {
+  const { boards, users } = await getCollections();
+  const [board, legacyUsers] = await Promise.all([
+    boards.findOne({ boardId }, { projection: { _id: 0, members: 1 } }),
+    users
+      .find(
+        { active: { $ne: false }, role: "client", $or: [{ boardId }, { boardIds: boardId }] },
+        { projection: { _id: 0, id: 1, email: 1, name: 1, createdAt: 1 } }
+      )
+      .toArray(),
+  ]);
+
+  const byId = new Map<string, BoardMember>();
+  for (const m of board?.members || []) {
+    byId.set(m.userId, m);
+  }
+  for (const u of legacyUsers) {
+    if (!byId.has(u.id)) {
+      byId.set(u.id, {
+        userId: u.id,
+        email: u.email,
+        name: u.name,
+        role: "owner",
+        joinedAt: u.createdAt,
+      });
+    }
+  }
+  return Array.from(byId.values());
+}
+
+export async function addMemberToBoard(
+  boardId: string,
+  user: { id: string; email: string; name: string },
+  memberRole: "owner" | "member" = "member"
+): Promise<void> {
+  const { boards, users } = await getCollections();
+  const now = new Date().toISOString();
+
+  await updateBoardWithRetry(boardId, (board) => {
+    if (!board) {
+      const err = new Error("Board not found") as Error & { status?: number };
+      err.status = 404;
+      throw err;
+    }
+    const existing = board.members || [];
+    if (existing.some((m) => m.userId === user.id)) {
+      return board;
+    }
+    return {
+      ...board,
+      updatedAt: now,
+      members: [
+        ...existing,
+        {
+          userId: user.id,
+          email: user.email.toLowerCase(),
+          name: user.name,
+          role: memberRole,
+          joinedAt: now,
+        },
+      ],
+    };
+  });
+
+  const dbUser = await users.findOne({ id: user.id }, { projection: { _id: 0, boardId: 1 } });
+  const setFields: Record<string, unknown> = {};
+  if (dbUser && !dbUser.boardId) {
+    setFields.boardId = boardId;
+  }
+  const updateDoc: Record<string, unknown> = { $addToSet: { boardIds: boardId } };
+  if (Object.keys(setFields).length > 0) updateDoc.$set = setFields;
+  await users.updateOne({ id: user.id }, updateDoc);
+}
+
+export async function removeMemberFromBoard(boardId: string, userId: string): Promise<void> {
+  const { users } = await getCollections();
+  const now = new Date().toISOString();
+
+  await updateBoardWithRetry(boardId, (board) => {
+    if (!board) return board as unknown as BoardData;
+    return {
+      ...board,
+      updatedAt: now,
+      members: (board.members || []).filter((m) => m.userId !== userId),
+    };
+  });
+
+  const dbUser = await users.findOne({ id: userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } });
+  await users.updateOne({ id: userId }, { $pull: { boardIds: boardId } });
+  if (dbUser?.boardId === boardId) {
+    const fallback = (dbUser.boardIds || []).find((b) => b !== boardId) ?? null;
+    await users.updateOne({ id: userId }, { $set: { boardId: fallback } });
+  }
+}
+
+export async function createBoardInvite(invite: BoardInvite): Promise<void> {
+  const { invites } = await getCollections();
+  await invites.insertOne(invite);
+}
+
+export async function getInviteByToken(token: string): Promise<BoardInvite | null> {
+  const { invites } = await getCollections();
+  return invites.findOne({ token }, { projection: { _id: 0 } });
+}
+
+export async function listActiveBoardInvites(boardId: string): Promise<BoardInvite[]> {
+  const { invites } = await getCollections();
+  const now = new Date().toISOString();
+  return invites
+    .find(
+      {
+        boardId,
+        revoked: { $ne: true },
+        expiresAt: { $gt: now },
+        $or: [{ email: null }, { usedAt: { $in: [null, undefined] } }],
+      },
+      { projection: { _id: 0 } }
+    )
+    .sort({ createdAt: -1 })
+    .toArray();
+}
+
+export async function markInviteUsed(token: string, userId: string): Promise<void> {
+  const { invites } = await getCollections();
+  await invites.updateOne(
+    { token, email: { $ne: null } },
+    { $set: { usedAt: new Date().toISOString(), usedByUserId: userId } }
+  );
+}
+
+export async function revokeInviteById(boardId: string, inviteId: string): Promise<boolean> {
+  const { invites } = await getCollections();
+  const res = await invites.updateOne({ id: inviteId, boardId }, { $set: { revoked: true } });
+  return res.modifiedCount > 0;
+}
+
+export async function revokeShareLinksForBoard(boardId: string): Promise<void> {
+  const { invites } = await getCollections();
+  await invites.updateMany({ boardId, email: null, revoked: { $ne: true } }, { $set: { revoked: true } });
+}
+
+// ---------------------------------------------------------------------------
+// Personal API tokens (for MCP / Claude integration)
+// ---------------------------------------------------------------------------
+
+export async function createApiTokenRecord(record: ApiTokenRecord): Promise<void> {
+  const { apiTokens } = await getCollections();
+  await apiTokens.insertOne(record);
+}
+
+export async function listUserApiTokens(
+  userId: string
+): Promise<Omit<ApiTokenRecord, "tokenHash">[]> {
+  const { apiTokens } = await getCollections();
+  return apiTokens
+    .find({ userId }, { projection: { _id: 0, tokenHash: 0 } })
+    .sort({ createdAt: -1 })
+    .toArray();
+}
+
+export async function revokeApiToken(userId: string, tokenId: string): Promise<boolean> {
+  const { apiTokens } = await getCollections();
+  const res = await apiTokens.deleteOne({ id: tokenId, userId });
+  return res.deletedCount > 0;
+}
+
+export async function findUserByApiTokenHash(tokenHash: string): Promise<StoredUser | null> {
+  const { apiTokens, users } = await getCollections();
+  const tokenDoc = await apiTokens.findOne({ tokenHash }, { projection: { _id: 0 } });
+  if (!tokenDoc) return null;
+  const user = await users.findOne(
+    { id: tokenDoc.userId, active: { $ne: false } },
+    { projection: { _id: 0 } }
+  );
+  if (!user) return null;
+  await apiTokens.updateOne({ id: tokenDoc.id }, { $set: { lastUsedAt: new Date().toISOString() } });
+  return user;
+}
+
+// ---------------------------------------------------------------------------
+// Admin user & board access management
+// ---------------------------------------------------------------------------
+
+export interface AdminUserSummary {
+  id: string;
+  name: string;
+  email: string;
+  role: "admin" | "client";
+  boardId: string | null;
+  boardIds: string[];
+  active: boolean;
+  createdAt: string;
+}
+
+export async function listAllUsersForAdmin(): Promise<AdminUserSummary[]> {
+  const { users, boards } = await getCollections();
+  const [userDocs, boardDocs] = await Promise.all([
+    users
+      .find({}, { projection: { _id: 0, salt: 0, passwordHash: 0 } })
+      .sort({ role: 1, name: 1 })
+      .toArray(),
+    boards.find({}, { projection: { _id: 0, boardId: 1, members: 1 } }).toArray(),
+  ]);
+
+  const memberBoardsByUser = new Map<string, Set<string>>();
+  for (const b of boardDocs) {
+    for (const m of b.members || []) {
+      if (!memberBoardsByUser.has(m.userId)) memberBoardsByUser.set(m.userId, new Set());
+      memberBoardsByUser.get(m.userId)!.add(b.boardId);
+    }
+  }
+
+  return userDocs.map((u) => {
+    const ids = new Set<string>(memberBoardsByUser.get(u.id) || []);
+    if (u.boardId) ids.add(u.boardId);
+    for (const bid of u.boardIds || []) ids.add(bid);
+    return {
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      role: u.role,
+      boardId: u.boardId,
+      boardIds: Array.from(ids),
+      active: u.active !== false,
+      createdAt: u.createdAt,
+    };
+  });
+}
+
+export async function setUserBoardAccess(userId: string, nextBoardIds: string[]): Promise<void> {
+  const { users, boards } = await getCollections();
+  const user = await users.findOne({ id: userId }, { projection: { _id: 0 } });
+  if (!user) {
+    const err = new Error("User not found") as Error & { status?: number };
+    err.status = 404;
+    throw err;
+  }
+
+  const targetSet = new Set(nextBoardIds);
+  const allBoards = await boards.find({}, { projection: { _id: 0, boardId: 1, members: 1 } }).toArray();
+
+  for (const b of allBoards) {
+    const isMember = (b.members || []).some((m) => m.userId === userId);
+    const shouldBeMember = targetSet.has(b.boardId);
+    if (shouldBeMember && !isMember) {
+      await addMemberToBoard(b.boardId, { id: user.id, email: user.email, name: user.name }, "member");
+    } else if (!shouldBeMember && isMember) {
+      await removeMemberFromBoard(b.boardId, userId);
+    }
+  }
+
+  const orderedIds = Array.from(targetSet);
+  await users.updateOne(
+    { id: userId },
+    {
+      $set: {
+        boardId: orderedIds[0] ?? null,
+        boardIds: orderedIds,
+      },
+    }
+  );
 }

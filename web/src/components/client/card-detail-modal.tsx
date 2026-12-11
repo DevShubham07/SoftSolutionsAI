@@ -23,6 +23,8 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Avatar, PRIORITY, PriorityIcon, listTheme } from "@/components/client/board-ui";
+import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { buildTaskClaudePrompt } from "@/lib/claude-prompt";
 import type { AssignableUser, BoardCard, CardComment } from "@/lib/client-storage";
 
 export interface CardDetailProps {
@@ -514,6 +516,23 @@ export function CardDetailPanel({
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
+          {userRole === "admin" && (
+            <OpenInClaudeMenu
+              compact
+              getPrompt={() =>
+                buildTaskClaudePrompt({
+                  boardId,
+                  boardName: clientName,
+                  ticketKey,
+                  card,
+                  url:
+                    typeof window !== "undefined"
+                      ? `${window.location.origin}${window.location.pathname}?boardId=${encodeURIComponent(boardId)}&cardId=${encodeURIComponent(card.id)}`
+                      : undefined,
+                })
+              }
+            />
+          )}
           <HeaderButton
             onClick={() => void copyShareLink()}
             label={copiedKey === "task" ? "Link copied" : "Copy link"}
@@ -576,13 +595,13 @@ export function CardDetailPanel({
             onChange={(e) => setTitle(e.target.value.replace(/\n/g, ""))}
             rows={1}
             aria-label="Issue title"
-            className="-mx-2.5 block w-[calc(100%+1.25rem)] resize-none [field-sizing:content] rounded-lg border-2 border-transparent bg-transparent px-2.5 py-1 text-2xl font-bold leading-tight tracking-tight text-[#172B4D] outline-none transition hover:bg-[#F1F2F4] focus:border-[#388BFF] focus:bg-white disabled:cursor-not-allowed disabled:hover:bg-transparent sm:text-[26px]"
+            className="-mx-2.5 block w-[calc(100%+1.25rem)] resize-none [field-sizing:content] rounded-lg border-2 border-transparent bg-transparent px-2.5 py-1 text-lg font-semibold leading-snug tracking-tight text-[#09090B] outline-none transition hover:bg-[#F4F4F5] focus:border-[#388BFF] focus:bg-white disabled:cursor-not-allowed disabled:hover:bg-transparent sm:text-xl"
           />
 
           {/* Quick facts strip */}
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold uppercase tracking-wide"
+              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium"
               style={{ background: statusTheme.soft, color: statusTheme.text }}
             >
               <span className="h-2 w-2 rounded-full" style={{ background: statusTheme.color }} />
@@ -667,15 +686,17 @@ export function CardDetailPanel({
                   key={t.id}
                   type="button"
                   onClick={() => setActivityTab(t.id)}
-                  className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
-                    activityTab === t.id ? "text-white" : "bg-[#F1F2F4] text-[#44546F] hover:bg-[#DCDFE4]"
+                  className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs transition-colors ${
+                    activityTab === t.id
+                      ? "font-semibold text-[#09090B]"
+                      : "bg-[#FAFAFA] font-medium text-[#52525B] hover:bg-[#F4F4F5]"
                   }`}
                 >
                   {activityTab === t.id && (
                     <motion.span
                       layoutId={`detail-tab-${card.id}`}
                       transition={SPRING}
-                      className="absolute inset-0 rounded-full bg-[#172B4D]"
+                      className="absolute inset-0 rounded-full bg-[#E4E4E7]"
                     />
                   )}
                   <span className="relative">{t.icon}</span>
@@ -876,7 +897,7 @@ export function CardDetailPanel({
                 onChange={(e) => handleStatusChange(e.target.value)}
                 disabled={saving || isLockedForClient}
                 aria-label="Status"
-                className="w-full cursor-pointer appearance-none rounded-lg border-2 py-2 pr-8 pl-8 text-sm font-bold uppercase tracking-wide outline-none transition focus:border-[#388BFF] disabled:cursor-not-allowed disabled:opacity-60"
+                className="w-full cursor-pointer appearance-none rounded-lg border-2 py-2 pr-8 pl-8 text-[13px] font-semibold outline-none transition focus:border-[#388BFF] disabled:cursor-not-allowed disabled:opacity-60"
                 style={{
                   background: statusTheme.soft,
                   color: statusTheme.text,
@@ -912,7 +933,7 @@ export function CardDetailPanel({
 
           {/* Details card */}
           <div className="rounded-xl border border-[#DCDFE4] bg-white">
-            <p className="border-b border-[#DCDFE4] px-4 py-3 text-sm font-bold text-[#172B4D]">Details</p>
+            <p className="border-b border-[#E4E4E7] px-4 py-3 text-sm font-semibold text-[#09090B]">Details</p>
             <div className="space-y-1 p-2">
               <DetailRow label="Assignee">
                 <div className="relative">
@@ -1135,8 +1156,8 @@ function SectionTitle({
   className?: string;
 }) {
   return (
-    <h3 className={`flex items-center gap-2 text-base font-bold text-[#172B4D] ${className}`}>
-      <span className="text-[#626F86]">{icon}</span>
+    <h3 className={`flex items-center gap-2 text-sm font-semibold text-[#09090B] ${className}`}>
+      <span className="text-[#71717A]">{icon}</span>
       {children}
     </h3>
   );
@@ -1145,7 +1166,7 @@ function SectionTitle({
 function DetailRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[92px_minmax(0,1fr)] items-start gap-2 rounded-lg px-2 py-1">
-      <span className="pt-2 text-sm font-medium text-[#626F86]">{label}</span>
+      <span className="pt-2 text-xs font-medium text-[#71717A]">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>
   );

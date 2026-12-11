@@ -6,6 +6,7 @@ import {
   Archive,
   ArrowRight,
   BellRing,
+  Bot,
   Building2,
   CalendarClock,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  SquareKanban,
   Timer,
   User as UserIcon,
   UserPlus,
@@ -35,6 +37,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { CardDetailModal } from "@/components/client/card-detail-modal";
+import { BoardShareModal } from "@/components/client/board-share-modal";
+import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
+import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { AdminReportsView } from "@/components/client/admin-reports-view";
+import { AdminTeamView } from "@/components/client/admin-team-view";
+import { buildAdminClaudePrompt } from "@/lib/claude-prompt";
 import {
   Avatar,
   BoardCardTile,
@@ -62,7 +70,7 @@ import {
   boardHref,
   isAdminTab,
 } from "@/components/client/admin-nav";
-import type { AssignableUser, BoardCard } from "@/lib/client-storage";
+import type { AdminUserSummary, AssignableUser, BoardCard } from "@/lib/client-storage";
 
 interface BoardSummary {
   boardId: string;
@@ -91,7 +99,7 @@ interface AdminOverviewResponse {
   };
   boards: BoardSummary[];
   tickets: AdminTicket[];
-  users: AssignableUser[];
+  users: AdminUserSummary[];
 }
 
 type NavTab = AdminTab;
@@ -109,7 +117,7 @@ interface AttentionItem {
 }
 
 interface FeedItem {
-  kind: "comment" | "history" | "worklog";
+  kind: "comment" | "history";
   id: string;
   ticket: AdminTicket;
   actorName: string;
@@ -202,6 +210,12 @@ export default function AdminPanelPage() {
   const [saving, setSaving] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [issuesView, setIssuesView] = useState<"board" | "list">("board");
+  const [shareTarget, setShareTarget] = useState<{ boardId: string; clientName: string } | null>(null);
+  const [showMcpModal, setShowMcpModal] = useState(false);
+  const [createBoardOpen, setCreateBoardOpen] = useState(false);
+  const [newBoardName, setNewBoardName] = useState("");
+  const [creatingBoard, setCreatingBoard] = useState(false);
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const [filterBoard, setFilterBoard] = useState("all");
@@ -231,7 +245,7 @@ export default function AdminPanelPage() {
   const [dropTargetList, setDropTargetList] = useState<string | null>(null);
 
   const [attentionFilter, setAttentionFilter] = useState<"all" | AttentionReason>("all");
-  const [feedFilter, setFeedFilter] = useState<"all" | "comment" | "history" | "worklog">("all");
+  const [feedFilter, setFeedFilter] = useState<"all" | "comment" | "history">("all");
   const [feedClientsOnly, setFeedClientsOnly] = useState(false);
   const [feedLimit, setFeedLimit] = useState(15);
 
@@ -278,7 +292,12 @@ export default function AdminPanelPage() {
     const initialTab = params.get("tab");
     void (async () => {
       await loadOverview();
-      if (isAdminTab(initialTab)) setActiveTab(initialTab);
+      if (initialTab === "kanban") {
+        setActiveTab("tasks");
+        setIssuesView("board");
+      } else if (isAdminTab(initialTab)) {
+        setActiveTab(initialTab);
+      }
       if (initialBoard && initialCard) {
         setSelectedTicketKey(`${initialBoard}:${initialCard}`);
       }
@@ -478,12 +497,9 @@ export default function AdminPanelPage() {
 
   const pageTitle: Record<NavTab, string> = {
     dashboard: `${getGreeting()}, ${data.user.name.split(" ")[0]}`,
-    kanban:
-      kanbanBoardFilter === "all"
-        ? "All boards"
-        : data.boards.find((b) => b.boardId === kanbanBoardFilter)?.clientName || "All boards",
-    projects: "Clients",
+    projects: "Boards",
     tasks: "All issues",
+    reports: "Reports & analytics",
     teams: "Team & access",
   };
   const crumb = navItems.find((n) => n.id === activeTab)?.label || "";
@@ -582,15 +598,6 @@ export default function AdminPanelPage() {
         text: h.details,
         timestamp: h.timestamp,
       })),
-      ...(t.worklogs || []).map((w) => ({
-        kind: "worklog" as const,
-        id: w.id,
-        ticket: t,
-        actorName: w.authorName,
-        actorRole: w.authorRole,
-        text: `${formatMinutes(w.timeSpentMinutes)} on ${w.workDate}${w.note ? ` — ${w.note}` : ""}`,
-        timestamp: w.createdAt,
-      })),
     ])
     .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
   const feedItems = allFeed.filter(
@@ -611,9 +618,11 @@ export default function AdminPanelPage() {
     <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[15px] text-[#09090B]">
       {/* ============================ TOP BAR ============================ */}
       <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-[#E4E4E7] bg-white/90 px-3 backdrop-blur-md sm:px-5">
-        <BrandMark area="Admin console" />
+        <div className="shrink-0">
+          <BrandMark area="Admin console" />
+        </div>
 
-        <div className="mx-auto flex w-full max-w-xl items-center">
+        <div className="mx-auto flex min-w-0 flex-1 max-w-xl items-center">
           <label className="group relative flex w-full items-center">
             <Search
               size={17}
@@ -635,6 +644,17 @@ export default function AdminPanelPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          <OpenInClaudeMenu
+            onOpenMcp={() => setShowMcpModal(true)}
+            getPrompt={() =>
+              buildAdminClaudePrompt({
+                boards: data.boards,
+                tickets: activeTickets,
+                url: typeof window !== "undefined" ? `${window.location.origin}/client/admin` : undefined,
+              })
+            }
+          />
+
           <NotificationsMenu />
 
           <div className="ml-1 hidden items-center gap-2.5 border-l border-[#E4E4E7] pl-3 md:flex">
@@ -659,25 +679,14 @@ export default function AdminPanelPage() {
       <div className="flex flex-1 flex-col lg:flex-row">
         {/* ============================ SIDEBAR ============================ */}
         <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:border-r lg:border-b-0">
-          <div className="overflow-y-auto p-3">
-            <div className="px-1 py-1">
-              <p className="text-[15px] font-semibold text-[#09090B]">All clients</p>
-              <div className="mt-2 flex items-center gap-2">
-                <div className="flex">
-                  {data.boards.slice(0, 5).map((b, i) => (
-                    <span
-                      key={b.boardId}
-                      title={b.clientName}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[11px] font-bold text-white ring-2 ring-white"
-                      style={{ background: avatarColor(b.clientName), marginLeft: i === 0 ? 0 : -6 }}
-                    >
-                      {initials(b.clientName)}
-                    </span>
-                  ))}
-                </div>
-                <span className="text-xs text-[#71717A]">
-                  {totalProjects} {totalProjects === 1 ? "board" : "boards"} · {data.users.length} people
-                </span>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+            <div className="flex items-center gap-2.5 px-1 py-1">
+              <Avatar name={data.user.name} size={32} />
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-semibold text-[#09090B]">{data.user.name}</p>
+                <p className="truncate text-[11px] text-[#71717A]">
+                  Administrator · {totalProjects} {totalProjects === 1 ? "board" : "boards"}
+                </p>
               </div>
             </div>
 
@@ -688,7 +697,7 @@ export default function AdminPanelPage() {
                   key={item.id}
                   type="button"
                   onClick={() => selectTab(item.id)}
-                  className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold transition ${activeTab === item.id ? "bg-[#18181B] text-white" : "bg-[#F4F4F5] text-[#52525B]"
+                  className={`flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${activeTab === item.id ? "bg-[#18181B] text-white" : "bg-[#F4F4F5] text-[#52525B]"
                     }`}
                 >
                   {item.icon}
@@ -704,6 +713,8 @@ export default function AdminPanelPage() {
                 boards={data.boards}
                 counts={navCounts}
                 onSelectTab={selectTab}
+                onCreateBoard={() => setCreateBoardOpen(true)}
+                onInviteBoard={(b) => setShareTarget({ boardId: b.boardId, clientName: b.clientName })}
               />
 
               <SidebarHeading>Overall progress</SidebarHeading>
@@ -724,14 +735,6 @@ export default function AdminPanelPage() {
                   {completedTasks} of {totalTasks} issues done
                 </p>
               </div>
-            </div>
-          </div>
-
-          <div className="hidden items-center gap-3 border-t border-[#E4E4E7] p-3 lg:flex">
-            <Avatar name={data.user.name} size={32} />
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-[#09090B]">{data.user.name}</p>
-              <p className="truncate text-xs text-[#71717A]">Administrator</p>
             </div>
           </div>
         </aside>
@@ -757,25 +760,6 @@ export default function AdminPanelPage() {
                   {pageTitle[activeTab]}
                 </motion.h1>
               </AnimatePresence>
-              {activeTab === "dashboard" && (
-                <p className="mt-1 text-xs text-[#71717A]">
-                  <span className="font-medium text-[#09090B]">
-                    {totalTasks - completedTasks} open
-                  </span>
-                  {" · "}
-                  <span>{completedTasks} done ({completionPct}%)</span>
-                  {" · "}
-                  <span>
-                    {totalProjects} {totalProjects === 1 ? "project" : "projects"}
-                  </span>
-                  {overdueTasks > 0 && (
-                    <>
-                      {" · "}
-                      <span className="font-medium text-[#DC2626]">{overdueTasks} overdue</span>
-                    </>
-                  )}
-                </p>
-              )}
             </div>
 
             {activeTab === "dashboard" && nowDate && (
@@ -915,7 +899,10 @@ export default function AdminPanelPage() {
                     ))}
                   </div>
 
-                  <div className="mt-3 max-h-[26rem] space-y-1 overflow-y-auto pr-1">
+                  <div
+                    className="mt-3 max-h-[26rem] space-y-1 overflow-y-auto overscroll-contain pr-1"
+                    data-lenis-prevent
+                  >
                     {shownAttention.length === 0 ? (
                       <div className="flex flex-col items-center py-10 text-center">
                         <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#DCFFF1] text-[#1F845A]">
@@ -1018,7 +1005,10 @@ export default function AdminPanelPage() {
                     title="Due soon"
                     count={deadlineGroups.reduce((n, g) => n + g.items.length, 0)}
                   />
-                  <div className="mt-3 max-h-[29rem] space-y-4 overflow-y-auto pr-1">
+                  <div
+                    className="mt-3 max-h-[29rem] space-y-4 overflow-y-auto overscroll-contain pr-1"
+                    data-lenis-prevent
+                  >
                     {deadlineGroups.every((g) => g.items.length === 0) ? (
                       <EmptyState icon={<CalendarClock size={22} />} text="No open issues due in the next 30 days." />
                     ) : (
@@ -1085,7 +1075,6 @@ export default function AdminPanelPage() {
                         { id: "all", label: "All", icon: <Layers size={15} /> },
                         { id: "comment", label: "Comments", icon: <MessageSquare size={15} /> },
                         { id: "history", label: "Changes", icon: <History size={15} /> },
-                        { id: "worklog", label: "Work log", icon: <Timer size={15} /> },
                       ] as const
                     ).map((f) => (
                       <button
@@ -1110,7 +1099,10 @@ export default function AdminPanelPage() {
                     </ToggleChip>
                   </div>
 
-                  <div className="mt-4 max-h-[32rem] overflow-y-auto pr-1">
+                  <div
+                    className="mt-4 max-h-[32rem] overflow-y-auto overscroll-contain pr-1"
+                    data-lenis-prevent
+                  >
                     {feedItems.length === 0 ? (
                       <EmptyState icon={<Activity size={22} />} text="No activity yet." />
                     ) : (
@@ -1145,9 +1137,7 @@ export default function AdminPanelPage() {
                                         ? item.isReply
                                           ? "replied on"
                                           : "commented on"
-                                        : item.kind === "worklog"
-                                          ? "logged time on"
-                                          : "updated"}{" "}
+                                        : "updated"}{" "}
                                       <span className="font-semibold text-[#18181B]">{item.ticket.ticketKey}</span>{" "}
                                       <span className="text-[#09090B]">{item.ticket.title}</span>
                                     </p>
@@ -1156,10 +1146,7 @@ export default function AdminPanelPage() {
                                         {item.text}
                                       </p>
                                     ) : (
-                                      <p className="mt-0.5 text-sm text-[#52525B]">
-                                        {item.kind === "worklog" && <Timer size={13} className="mr-1 inline text-[#1F845A]" />}
-                                        {item.text}
-                                      </p>
+                                      <p className="mt-0.5 text-sm text-[#52525B]">{item.text}</p>
                                     )}
                                     <p className="mt-1 flex items-center gap-1.5 text-xs text-[#71717A]">
                                       <span className="h-1.5 w-1.5 rounded-full" style={{ background: avatarColor(item.ticket.clientName) }} />
@@ -1206,8 +1193,8 @@ export default function AdminPanelPage() {
             </motion.div>
           )}
 
-          {/* =========================== KANBAN =========================== */}
-          {activeTab === "kanban" && (() => {
+          {/* =========================== ALL ISSUES (BOARD + LIST) =========================== */}
+          {activeTab === "tasks" && issuesView === "board" && (() => {
             const combinedLists = Array.from(new Set(data.boards.flatMap((b) => b.lists)));
             const boardTickets = data.tickets.filter(
               (t) =>
@@ -1230,25 +1217,25 @@ export default function AdminPanelPage() {
             };
 
             return (
-              <div className="space-y-5">
+              <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setKanbanBoardFilter("all")}
-                    className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-sm font-semibold transition ${kanbanBoardFilter === "all"
-                      ? "border-[#18181B] bg-[#F4F4F5] text-[#27272A]"
+                    className={`cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition ${kanbanBoardFilter === "all"
+                      ? "border-[#18181B] bg-[#F4F4F5] font-semibold text-[#09090B]"
                       : "border-[#E4E4E7] bg-white text-[#52525B] hover:bg-[#FAFAFA]"
                       }`}
                   >
-                    All clients <span className="ml-1 opacity-70">{totalTasks}</span>
+                    All boards <span className="ml-1 opacity-70">{totalTasks}</span>
                   </button>
                   {data.boards.map((b) => (
                     <button
                       key={b.boardId}
                       type="button"
                       onClick={() => setKanbanBoardFilter(b.boardId)}
-                      className={`flex cursor-pointer items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold transition ${kanbanBoardFilter === b.boardId
-                        ? "border-[#18181B] bg-[#F4F4F5] text-[#27272A]"
+                      className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition ${kanbanBoardFilter === b.boardId
+                        ? "border-[#18181B] bg-[#F4F4F5] font-semibold text-[#09090B]"
                         : "border-[#E4E4E7] bg-white text-[#52525B] hover:bg-[#FAFAFA]"
                         }`}
                     >
@@ -1258,26 +1245,42 @@ export default function AdminPanelPage() {
                     </button>
                   ))}
                   <div className="ml-auto flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-lg border border-[#E4E4E7] bg-[#F4F4F5] p-0.5 text-xs font-medium">
+                      <button
+                        type="button"
+                        onClick={() => setIssuesView("board")}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-white px-2.5 py-1 font-semibold text-[#09090B] shadow-2xs"
+                      >
+                        <SquareKanban size={13} /> Board
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIssuesView("list")}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[#71717A] hover:text-[#09090B]"
+                      >
+                        <ListTodo size={13} /> List
+                      </button>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         setCustomListTargetBoard(kanbanBoardFilter);
                         setAddingCustomList((v) => !v);
                       }}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-sm font-medium text-[#09090B] transition hover:bg-[#FAFAFA]"
+                      className="flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-2.5 text-xs font-medium text-[#09090B] transition hover:bg-[#FAFAFA]"
                     >
-                      <Plus size={15} />
+                      <Plus size={14} />
                       Add list
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowArchived((v) => !v)}
-                      className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition ${showArchived
+                      className={`flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${showArchived
                         ? "border-[#18181B] bg-[#F4F4F5] text-[#09090B]"
                         : "border-[#E4E4E7] bg-white text-[#52525B] hover:bg-[#FAFAFA]"
                         }`}
                     >
-                      <Archive size={16} />
+                      <Archive size={14} />
                       {showArchived ? "Hide archived" : "Show archived"}
                     </button>
                   </div>
@@ -1394,14 +1397,14 @@ export default function AdminPanelPage() {
                         <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
                           <div className="flex min-w-0 items-center gap-2">
                             <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: theme.color }} />
-                            <h2 className="truncate text-sm font-bold uppercase tracking-wide" style={{ color: theme.text }}>
+                            <h2 className="truncate text-xs font-semibold uppercase tracking-wider" style={{ color: theme.text }}>
                               {listName}
                             </h2>
                             <motion.span
                               key={colTickets.length}
                               initial={{ scale: 1.4 }}
                               animate={{ scale: 1 }}
-                              className="rounded-full bg-white px-2 py-0.5 text-xs font-bold"
+                              className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums"
                               style={{ color: theme.text }}
                             >
                               {colTickets.length}
@@ -1620,9 +1623,9 @@ export default function AdminPanelPage() {
             );
           })()}
 
-          {/* =========================== PROJECTS =========================== */}
+          {/* =========================== BOARDS (PROJECTS) =========================== */}
           {activeTab === "projects" && (
-            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
               {filteredBoards.length === 0 ? (
                 <Panel>
                   <EmptyState icon={<FolderKanban size={22} />} text="No matching projects." />
@@ -1635,67 +1638,114 @@ export default function AdminPanelPage() {
                       initial={{ opacity: 0, y: 12 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: i * 0.05 }}
-                      whileHover={{ y: -3 }}
-                      className="flex flex-col overflow-hidden rounded-xl border border-[#E4E4E7] bg-white shadow-sm transition-shadow hover:shadow-md"
+                      whileHover={{ y: -2 }}
+                      className="flex flex-col overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-xs transition-all hover:border-[#D4D4D8] hover:shadow-md"
                     >
-                      <div
-                        className="h-1.5"
-                        style={{ background: avatarColor(b.clientName) }}
-                      />
                       <div className="flex flex-1 flex-col p-5">
                         <ProjectSummary board={b} />
-                        <div className="mt-4 flex flex-wrap gap-1.5">
+
+                        <div className="mt-4 grid grid-cols-2 gap-2">
                           {b.lists.map((l) => {
                             const theme = listTheme(l);
                             return (
-                              <span
+                              <div
                                 key={l}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-[#E4E4E7] px-2 py-1 text-xs font-medium"
-                                style={{ background: theme.soft, color: theme.text }}
+                                className="flex items-center justify-between gap-2 rounded-lg border border-[#F4F4F5] bg-[#FAFAFA] px-3 py-2 text-xs"
                               >
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-full"
-                                  style={{ background: theme.color }}
-                                  aria-hidden
-                                />
-                                {l}
-                                <span className="rounded bg-white/80 px-1 tabular-nums">{b.statusCounts[l] || 0}</span>
-                              </span>
+                                <span className="flex min-w-0 items-center gap-2 font-medium text-[#52525B]">
+                                  <span
+                                    className="h-2 w-2 shrink-0 rounded-full"
+                                    style={{ background: theme.color }}
+                                    aria-hidden
+                                  />
+                                  <span className="truncate">{l}</span>
+                                </span>
+                                <span className="font-semibold tabular-nums text-[#09090B]">
+                                  {b.statusCounts[l] || 0}
+                                </span>
+                              </div>
                             );
                           })}
                         </div>
-                        <div className="mt-5 flex items-center justify-between gap-2 border-t border-[#E4E4E7] pt-4">
+
+                        <div className="mt-5 flex items-center justify-between gap-2 border-t border-[#F4F4F5] pt-4">
                           <button
                             type="button"
                             onClick={() => {
                               setFilterBoard(b.boardId);
                               selectTab("tasks");
                             }}
-                            className="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-semibold text-[#52525B] transition hover:bg-[#F4F4F5]"
+                            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-xs font-semibold text-[#52525B] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
                           >
-                            <ListTodo size={16} />
-                            View issues ({b.totalCards})
+                            <ListTodo size={14} />
+                            Issues ({b.totalCards})
                           </button>
-                          <Link
-                            href={boardHref(b.boardId)}
-                            className="flex items-center gap-1.5 rounded-lg bg-[#18181B] px-3.5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27272A]"
-                          >
-                            Open board <ArrowRight size={16} />
-                          </Link>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setShareTarget({ boardId: b.boardId, clientName: b.clientName })}
+                              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#E4E4E7] bg-white px-2.5 text-xs font-medium text-[#09090B] transition hover:bg-[#FAFAFA]"
+                            >
+                              <UserPlus size={13} />
+                              Invite
+                            </button>
+                            <Link
+                              href={boardHref(b.boardId)}
+                              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#18181B] px-3 text-xs font-semibold text-white transition hover:bg-[#27272A]"
+                            >
+                              Open board <ArrowRight size={13} />
+                            </Link>
+                          </div>
                         </div>
                       </div>
                     </motion.div>
                   ))}
+
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: filteredBoards.length * 0.05 }}
+                    whileHover={{ y: -3, scale: 1.01 }}
+                    whileTap={{ scale: 0.99 }}
+                    onClick={() => setCreateBoardOpen(true)}
+                    className="group flex h-full min-h-[268px] cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-[#E4E4E7] bg-[#FAFAFA]/60 p-6 text-center transition-all duration-200 hover:border-[#18181B]/40 hover:bg-white hover:shadow-[0_10px_25px_-8px_rgba(9,9,11,0.1)]"
+                  >
+                    <span className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#E4E4E7] bg-white text-[#52525B] shadow-2xs transition-all duration-300 group-hover:scale-110 group-hover:rotate-90 group-hover:border-[#18181B] group-hover:bg-[#18181B] group-hover:text-white">
+                      <Plus size={20} strokeWidth={2} />
+                    </span>
+                    <div>
+                      <p className="text-sm font-semibold text-[#09090B]">Create new board</p>
+                      <p className="mt-0.5 text-xs text-[#71717A]">
+                        Set up a new Board
+                      </p>
+                    </div>
+                  </motion.button>
                 </div>
               )}
             </motion.div>
           )}
 
-          {/* =========================== ISSUES =========================== */}
-          {activeTab === "tasks" && (
+          {/* =========================== ISSUES (LIST) =========================== */}
+          {activeTab === "tasks" && issuesView === "list" && (
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E4E4E7] bg-white p-3 shadow-sm">
-                <SlidersHorizontal size={18} className="mx-1 text-[#71717A]" />
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E4E4E7] bg-white p-3 shadow-xs">
+                <div className="inline-flex rounded-lg border border-[#E4E4E7] bg-[#F4F4F5] p-0.5 text-xs font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setIssuesView("board")}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[#71717A] hover:text-[#09090B]"
+                  >
+                    <SquareKanban size={13} /> Board
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIssuesView("list")}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-white px-2.5 py-1 font-semibold text-[#09090B] shadow-2xs"
+                  >
+                    <ListTodo size={13} /> List
+                  </button>
+                </div>
                 <FilterSelect value={filterBoard} onChange={setFilterBoard} label="Board">
                   <option value="all">All boards</option>
                   {data.boards.map((b) => (
@@ -1748,7 +1798,7 @@ export default function AdminPanelPage() {
 
               <div className="overflow-x-auto rounded-xl border border-[#E4E4E7] bg-white shadow-sm">
                 <table className="w-full min-w-[900px] text-left text-sm">
-                  <thead className="border-b border-[#E4E4E7] bg-[#FAFAFA] text-xs font-bold uppercase tracking-wider text-[#71717A]">
+                  <thead className="border-b border-[#E4E4E7] bg-[#FAFAFA] text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
                     <tr>
                       <th className="px-4 py-3">Key</th>
                       <th className="px-4 py-3">Summary</th>
@@ -1881,98 +1931,34 @@ export default function AdminPanelPage() {
             </motion.div>
           )}
 
+          {/* =========================== REPORTS =========================== */}
+          {activeTab === "reports" && (
+            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+              <AdminReportsView
+                boards={data.boards}
+                tickets={activeTickets}
+                today={today}
+                onSelectTicket={(t) => setSelectedTicketKey(`${t.boardId}::${t.id}`)}
+                onJumpToIssues={(opts) => {
+                  setFilterBoard(opts?.boardId || "all");
+                  setFilterStatus(opts?.status || "all");
+                  setFilterAssignee(opts?.assignee || "all");
+                  setOnlyOverdue(Boolean(opts?.onlyOverdue));
+                  selectTab("tasks");
+                }}
+              />
+            </motion.div>
+          )}
+
           {/* =========================== TEAMS =========================== */}
           {activeTab === "teams" && (
-            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
-              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-                <StatCard icon={<Users size={20} />} label="Total users" value={data.users.length} color="#18181B" soft="#F4F4F5" />
-                <StatCard
-                  icon={<ShieldCheck size={20} />}
-                  label="Team members"
-                  value={data.users.filter((u) => u.role === "admin").length}
-                  color="#52525B"
-                  soft="#F4F4F5"
-                />
-                <StatCard
-                  icon={<Building2 size={20} />}
-                  label="Clients"
-                  value={data.users.filter((u) => u.role !== "admin").length}
-                  color="#52525B"
-                  soft="#F4F4F5"
-                />
-                <StatCard icon={<FolderKanban size={20} />} label="Boards" value={totalProjects} color="#1F845A" soft="#DCFFF1" />
-              </div>
-
-              <div className="overflow-x-auto rounded-xl border border-[#E4E4E7] bg-white shadow-sm">
-                <table className="w-full min-w-[640px] text-left text-sm">
-                  <thead className="border-b border-[#E4E4E7] bg-[#FAFAFA] text-xs font-bold uppercase tracking-wider text-[#71717A]">
-                    <tr>
-                      <th className="px-5 py-3">Name</th>
-                      <th className="px-5 py-3">Email</th>
-                      <th className="px-5 py-3">Role</th>
-                      <th className="px-5 py-3">Board</th>
-                      <th className="px-5 py-3">Assigned issues</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E4E4E7]">
-                    {data.users.map((u) => {
-                      const assigned = activeTickets.filter((t) => t.assignee?.userId === u.id).length;
-                      const board = data.boards.find((b) => b.boardId === u.boardId);
-                      return (
-                        <tr key={u.id} className="transition hover:bg-[#FAFAFA]">
-                          <td className="px-5 py-3">
-                            <div className="flex items-center gap-3">
-                              <Avatar name={u.name} size={34} />
-                              <span className="font-semibold text-[#09090B]">{u.name}</span>
-                            </div>
-                          </td>
-                          <td className="px-5 py-3 text-[#52525B]">
-                            <span className="inline-flex items-center gap-1.5">
-                              <Mail size={14} className="text-[#A1A1AA]" />
-                              {u.email}
-                            </span>
-                          </td>
-                          <td className="px-5 py-3">
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-bold ${u.role === "admin" ? "bg-[#F4F4F5] text-[#3F3F46]" : "bg-[#F4F4F5] text-[#3F3F46]"
-                                }`}
-                            >
-                              {u.role === "admin" ? <ShieldCheck size={13} /> : <Building2 size={13} />}
-                              {u.role === "admin" ? "Admin" : "Client"}
-                            </span>
-                          </td>
-                          <td className="px-5 py-3 text-[#52525B]">
-                            {board ? (
-                              <Link
-                                href={boardHref(board.boardId)}
-                                title={`Open ${board.clientName}'s board`}
-                                className="inline-flex items-center gap-1.5 font-medium transition hover:text-[#18181B]"
-                              >
-                                <span className="h-2 w-2 rounded-full" style={{ background: avatarColor(board.clientName) }} />
-                                {board.clientName}
-                              </Link>
-                            ) : (
-                              <span className="text-[#71717A]">{u.boardId || "All boards"}</span>
-                            )}
-                          </td>
-                          <td className="px-5 py-3">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFilterAssignee(u.id);
-                                selectTab("tasks");
-                              }}
-                              className="cursor-pointer rounded-full bg-[#F4F4F5] px-2.5 py-1 text-xs font-semibold text-[#52525B] transition hover:bg-[#F4F4F5] hover:text-[#27272A]"
-                            >
-                              {assigned} {assigned === 1 ? "issue" : "issues"}
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+              <AdminTeamView
+                users={data.users}
+                boards={data.boards}
+                currentUserId={data.user.id}
+                onUsersUpdated={loadOverview}
+              />
             </motion.div>
           )}
         </main>
@@ -1996,6 +1982,101 @@ export default function AdminPanelPage() {
           }}
           onMutate={(payload) => mutateTicket(selectedTicket.boardId, payload)}
         />
+      )}
+
+      {shareTarget && data?.user && (
+        <BoardShareModal
+          boardId={shareTarget.boardId}
+          boardName={shareTarget.clientName}
+          currentUserId={data.user.id}
+          currentUserRole="admin"
+          onClose={() => setShareTarget(null)}
+          onMembersChanged={() => void loadOverview()}
+        />
+      )}
+
+      {showMcpModal && <ClaudeMcpModal onClose={() => setShowMcpModal(false)} />}
+
+      {createBoardOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+          onClick={() => setCreateBoardOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E4E4E7] bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#F4F4F5] pb-3">
+              <h2 className="text-sm font-semibold text-[#09090B]">Create new board</h2>
+              <button
+                type="button"
+                onClick={() => setCreateBoardOpen(false)}
+                className="rounded-lg p-1 text-[#71717A] hover:bg-[#F4F4F5]"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const name = newBoardName.trim();
+                if (!name || creatingBoard) return;
+                setCreatingBoard(true);
+                try {
+                  const res = await fetch("/api/board", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "same-origin",
+                    body: JSON.stringify({ clientName: name }),
+                  });
+                  if (res.ok) {
+                    setNewBoardName("");
+                    setCreateBoardOpen(false);
+                    await loadOverview();
+                  } else {
+                    const err = (await res.json().catch(() => ({}))) as { error?: string };
+                    setErrorMsg(err.error || "Could not create board");
+                  }
+                } finally {
+                  setCreatingBoard(false);
+                }
+              }}
+              className="mt-4 space-y-4"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#09090B]">
+                  Board name
+                </label>
+                <input
+                  type="text"
+                  value={newBoardName}
+                  onChange={(e) => setNewBoardName(e.target.value)}
+                  placeholder="Board Name"
+                  maxLength={60}
+                  autoFocus
+                  required
+                  className="h-9 w-full rounded-lg border border-[#E4E4E7] px-3 text-sm text-[#09090B] outline-none focus:border-[#18181B]"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateBoardOpen(false)}
+                  className="h-9 cursor-pointer rounded-lg border border-[#E4E4E7] bg-white px-3 text-xs font-medium text-[#52525B] hover:bg-[#FAFAFA]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingBoard || !newBoardName.trim()}
+                  className="h-9 cursor-pointer rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-[#27272A] disabled:opacity-50"
+                >
+                  {creatingBoard ? "Creating…" : "Create board"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       <AnimatePresence>
@@ -2169,9 +2250,9 @@ function PanelHeader({
         <IconBadge color={color} soft={soft}>
           {icon}
         </IconBadge>
-        <h2 className="text-base font-bold text-[#09090B]">{title}</h2>
+        <h2 className="text-sm font-semibold text-[#09090B]">{title}</h2>
         {count !== undefined && count > 0 && (
-          <span className="rounded-full px-2 py-0.5 text-xs font-bold" style={{ background: soft, color }}>
+          <span className="rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: soft, color }}>
             {count}
           </span>
         )}

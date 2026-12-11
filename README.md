@@ -36,8 +36,13 @@ All user accounts, boards, cards, comments, worklogs, and audit history are stor
 
 ## Environment Variables (Local & Vercel)
 
-Configure these in `web/.env.local` (for local dev) and in your **Vercel Project Settings → Environment Variables**:
+Configure these in `web/.env.local` (for local dev) and in **Vercel Project Settings → Environment Variables** (see [web/.env.example](web/.env.example)):
 
-- `MONGODB_URI` — MongoDB connection string (`mongodb+srv://...` or direct `mongodb://...` seedlist)
-- `MONGODB_DB` — Database name (defaults to `softsolutionsai`)
-- `AUTH_SECRET` — 32+ byte random hex string used to sign `HttpOnly` session cookies
+- `MONGODB_URI`, `MONGODB_DB`, `AUTH_SECRET` — Required database & session signing config
+- `APP_URL` — Public HTTPS URL of the site (used for **Open issue** links in notifications)
+- `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` — Optional Telegram notifications
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` — Optional SMTP email notifications
+
+## Production Deployment & Handover
+
+For full step-by-step instructions (MongoDB Atlas, Vercel deployment, creating the first Admin account, Telegram webhook setup, and post-deploy verification), see **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.

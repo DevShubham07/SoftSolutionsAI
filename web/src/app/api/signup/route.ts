@@ -26,7 +26,14 @@ function slugifyBoardId(text: string): string {
   );
 }
 
-export async function POST(request: Request) {
+export async function POST() {
+  return NextResponse.json(
+    { error: "Public signup is disabled. Please contact your administrator for an account or invite link." },
+    { status: 403 }
+  );
+}
+
+async function _disabledLegacySignup(request: Request) {
   try {
     const body = (await request.json()) as {
       name?: string;
@@ -67,6 +74,7 @@ export async function POST(request: Request) {
       name,
       role: "client",
       boardId,
+      boardIds: [boardId],
       salt,
       passwordHash,
       active: true,
@@ -80,6 +88,15 @@ export async function POST(request: Request) {
       clientName: company || name,
       updatedAt: now,
       lists: [...LISTS],
+      members: [
+        {
+          userId: newUser.id,
+          email,
+          name,
+          role: "owner",
+          joinedAt: now,
+        },
+      ],
       cards: [
         {
           id: `card_${Date.now()}`,

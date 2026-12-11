@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionFromCookies } from "@/lib/client-auth";
-import { DEFAULT_LISTS, listAllBoards, listAssignableUsers } from "@/lib/client-storage";
+import { DEFAULT_LISTS, listAllBoards, listAllUsersForAdmin } from "@/lib/client-storage";
 
 export async function GET() {
   const session = await getSessionFromCookies();
@@ -12,7 +12,7 @@ export async function GET() {
   }
 
   try {
-    const [boards, users] = await Promise.all([listAllBoards(), listAssignableUsers()]);
+    const [boards, users] = await Promise.all([listAllBoards(), listAllUsersForAdmin()]);
     const today = new Date().toISOString().slice(0, 10);
 
     const boardSummaries = boards.map((b) => {
