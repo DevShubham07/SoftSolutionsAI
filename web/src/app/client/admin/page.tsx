@@ -20,6 +20,7 @@ import {
   ListTodo,
   Lock,
   LogOut,
+  Menu,
   MessageSquare,
   Plus,
   Search,
@@ -33,13 +34,14 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { CardDetailPanel } from "@/components/client/card-detail-modal";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
 import { AdminReportsView } from "@/components/client/admin-reports-view";
 import { AdminTeamView } from "@/components/client/admin-team-view";
+import { loginHrefForCurrentPage } from "@/lib/client-links";
 import { buildAdminClaudePrompt } from "@/lib/claude-prompt";
 import {
   Avatar,
@@ -208,9 +210,22 @@ export default function AdminPanelPage() {
   const [saving, setSaving] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
-  const [dashboardPane, setDashboardPane] = useState<"total" | "completed" | "overdue" | "projects" | null>(null);
+  const [dashboardPane, setDashboardPane] = useState<
+    "total" | "completed" | "overdue" | "projects" | "new" | "today" | "unassigned" | null
+  >(null);
   const [paneProjectId, setPaneProjectId] = useState<string | null>(null);
   const [paneSearch, setPaneSearch] = useState("");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  // Quick filter inside a project's detail pane: "done" | "open" | "overdue" | "list:<name>".
+  // Stored with its project id so it resets automatically when another project is opened.
+  const [paneFilterState, setPaneFilterState] = useState<{ projectId: string; key: string } | null>(
+    null
+  );
+  const paneProjectFilter =
+    paneFilterState && paneFilterState.projectId === paneProjectId ? paneFilterState.key : null;
+  const setPaneProjectFilter = (key: string | null) =>
+    setPaneFilterState(key && paneProjectId ? { projectId: paneProjectId, key } : null);
   const [issuesView, setIssuesView] = useState<"board" | "list">("board");
   const [shareTarget, setShareTarget] = useState<{ boardId: string; clientName: string } | null>(null);
   const [showMcpModal, setShowMcpModal] = useState(false);
@@ -281,11 +296,12 @@ export default function AdminPanelPage() {
   const loadOverview = useCallback(async () => {
     const res = await fetch("/api/admin/overview", { credentials: "same-origin" });
     if (res.status === 401) {
-      router.replace("/client");
+      router.replace(loginHrefForCurrentPage());
       return;
     }
     if (res.status === 403) {
-      router.replace("/client/board");
+      // A client opened an admin link: carry the issue/comment over to their board view.
+      router.replace(`/client/board${window.location.search}`);
       return;
     }
     if (!res.ok) {
@@ -431,6 +447,21 @@ export default function AdminPanelPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Mobile nav drawer: close on Escape, lock page scroll while open.
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileNavOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [mobileNavOpen]);
+
   if (loading) {
     return <BoardSkeleton />;
   }
@@ -566,6 +597,23 @@ export default function AdminPanelPage() {
     unassigned: attentionItems.filter((i) => i.reasons.includes("unassigned")).length,
     overdue: attentionItems.filter((i) => i.reasons.includes("overdue")).length,
   };
+  const keyOf = (t: AdminTicket) => `${t.boardId}:${t.id}`;
+  const newRequestKeys = new Set(
+    attentionItems.filter((i) => i.reasons.includes("new")).map((i) => keyOf(i.ticket))
+  );
+  const unassignedPriorityKeys = new Set(
+    attentionItems.filter((i) => i.reasons.includes("unassigned")).map((i) => keyOf(i.ticket))
+  );
+  const dueTodayTickets = activeTickets.filter((t) => t.dueDate === today && !isDoneList(t.list));
+  // Closes the side pane and scrolls to a dashboard panel, optionally filtering it.
+  const jumpToDashSection = (id: string, filter?: AttentionReason) => {
+    if (filter) setAttentionFilter(filter);
+    setDashboardPane(null);
+    window.setTimeout(
+      () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      120
+    );
+  };
   const shownAttention =
     attentionFilter === "all"
       ? attentionItems
@@ -632,14 +680,23 @@ export default function AdminPanelPage() {
     <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[15px] text-[#09090B]">
       {/* ============================ TOP BAR ============================ */}
       <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-[#E4E4E7] bg-white/90 px-3 backdrop-blur-md sm:px-5">
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          aria-label="Open menu"
+          aria-expanded={mobileNavOpen}
+          className="-ml-1 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#52525B] transition hover:bg-[#F4F4F5] hover:text-[#09090B] lg:hidden"
+        >
+          <Menu size={18} />
+        </button>
         <div className="shrink-0">
           <BrandMark area="Admin console" />
         </div>
 
-        <div className="mx-auto flex min-w-0 flex-1 max-w-xl items-center">
+        <div className="mx-auto hidden min-w-0 max-w-xl flex-1 items-center sm:flex">
           <label className="group relative flex w-full items-center">
             <Search
-              size={17}
+              size={15}
               className="pointer-events-none absolute left-3 text-[#71717A] transition group-focus-within:text-[#18181B]"
             />
             <input
@@ -649,7 +706,7 @@ export default function AdminPanelPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search issues, keys, clients…"
               aria-label="Search"
-              className="h-10 w-full rounded-lg border-2 border-[#E4E4E7] bg-[#FAFAFA] pl-10 pr-10 text-sm text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:bg-[#F4F4F5] focus:border-[#388BFF] focus:bg-white"
+              className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-9 pr-9 text-[13px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:border-[#D4D4D8] hover:bg-white focus:border-[#18181B] focus:bg-white"
             />
             <kbd className="pointer-events-none absolute right-3 hidden rounded border border-[#E4E4E7] bg-white px-1.5 text-xs font-semibold text-[#71717A] sm:block">
               /
@@ -657,7 +714,18 @@ export default function AdminPanelPage() {
           </label>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5 sm:ml-0 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileSearchOpen(true)}
+            aria-label="Search"
+            className={`relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg transition hover:bg-[#F4F4F5] sm:hidden ${
+              search ? "text-[#09090B]" : "text-[#52525B]"
+            }`}
+          >
+            <Search size={18} />
+            {search && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#2563EB]" />}
+          </button>
           <OpenInClaudeMenu
             onOpenMcp={() => setShowMcpModal(true)}
             getPrompt={() =>
@@ -669,7 +737,14 @@ export default function AdminPanelPage() {
             }
           />
 
-          <NotificationsMenu />
+          <NotificationsMenu
+            onOpenNotification={async (n) => {
+              if (!n.boardId || !n.cardId) return;
+              await loadOverview();
+              setSelectedTicketKey(`${n.boardId}:${n.cardId}`);
+              setHighlightCommentId(n.commentId);
+            }}
+          />
 
           <div className="ml-1 hidden items-center gap-2.5 border-l border-[#E4E4E7] pl-3 md:flex">
             <Avatar name={data.user.name} size={34} className="shadow-sm ring-2 ring-white" />
@@ -688,12 +763,47 @@ export default function AdminPanelPage() {
             <LogOut size={18} />
           </button>
         </div>
+
+        {/* Mobile: search expands over the header */}
+        <AnimatePresence>
+          {mobileSearchOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.12 }}
+              className="absolute inset-0 z-10 flex items-center gap-2 bg-white px-3 sm:hidden"
+            >
+              <label className="relative flex min-w-0 flex-1 items-center">
+                <Search size={15} className="pointer-events-none absolute left-3 text-[#71717A]" />
+                <input
+                  type="search"
+                  autoFocus
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setMobileSearchOpen(false)}
+                  placeholder="Search issues, keys, clients…"
+                  aria-label="Search"
+                  className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-9 pr-3 text-[16px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] focus:border-[#18181B] focus:bg-white sm:text-[13px]"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setMobileSearchOpen(false)}
+                className="h-9 shrink-0 cursor-pointer rounded-lg px-2.5 text-[13px] font-medium text-[#52525B] transition hover:bg-[#F4F4F5]"
+              >
+                Cancel
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </header>
 
       <div className="flex flex-1 flex-col lg:flex-row">
         {/* ============================ SIDEBAR ============================ */}
-        <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:border-r lg:border-b-0">
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+        {(() => {
+          const renderSidebar = (closeNav: () => void) => (
+            <>
             <div className="mb-2 flex items-center gap-2.5 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-2.5 py-2">
               <Avatar name={data.user.name} size={32} />
               <div className="min-w-0 flex-1">
@@ -704,72 +814,115 @@ export default function AdminPanelPage() {
                 </p>
               </div>
             </div>
-
-            {/* Mobile tabs */}
-            <div className="-mx-3 mt-3 flex gap-1.5 overflow-x-auto px-3 [scrollbar-width:none] md:mt-0 lg:hidden [&::-webkit-scrollbar]:hidden">
-              {navItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectTab(item.id)}
-                  aria-current={activeTab === item.id ? "page" : undefined}
-                  className={`flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${activeTab === item.id ? "bg-[#18181B] text-white" : "bg-[#F4F4F5] text-[#52525B] hover:bg-[#E4E4E7]"
-                    }`}
-                >
-                  {item.icon}
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="hidden lg:block">
-              <AdminNav
-                activeTab={activeTab}
-                activeBoardId={null}
-                boards={data.boards}
-                counts={navCounts}
-                onSelectTab={selectTab}
-                onCreateBoard={() => setCreateBoardOpen(true)}
-                onInviteBoard={(b) => setShareTarget({ boardId: b.boardId, clientName: b.clientName })}
-              />
-
-              <SidebarHeading>Overall progress</SidebarHeading>
-              <button
-                type="button"
-                onClick={() => {
-                  setPaneSearch("");
-                  setPaneProjectId(null);
-                  setDashboardPane((p) => (p === "completed" ? null : "completed"));
+          <AdminNav
+            activeTab={activeTab}
+            activeBoardId={null}
+            boards={data.boards}
+            counts={navCounts}
+            onSelectTab={(tab) => {
+                  selectTab(tab);
+                  closeNav();
                 }}
-                className={`w-full cursor-pointer rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:border-[#16A34A]/50 hover:bg-[#F0FDF4]/50 ${
-                  dashboardPane === "completed"
-                    ? "border-[#16A34A] bg-[#F0FDF4]/60"
-                    : "border-[#E4E4E7] bg-white"
-                }`}
-              >
-                <div className="flex items-baseline justify-between">
-                  <span className="text-sm font-medium text-[#52525B]">Completed</span>
-                  <span className="text-sm font-bold text-[#1F845A]">{completionPct}%</span>
-                </div>
-                <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#F4F4F5]">
-                  <motion.div
-                    className="h-full rounded-full bg-[#22A06B]"
-                    initial={{ width: 0 }}
-                    animate={{ width: `${completionPct}%` }}
-                    transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-                  />
-                </div>
-                <p className="mt-2 text-xs text-[#71717A]">
-                  {completedTasks} of {totalTasks} issues done
-                </p>
-              </button>
+            onCreateBoard={() => {
+                  setCreateBoardOpen(true);
+                  closeNav();
+                }}
+            onInviteBoard={(b) => {
+                  setShareTarget({ boardId: b.boardId, clientName: b.clientName });
+                  closeNav();
+                }}
+          />
+
+          <SidebarHeading>Overall progress</SidebarHeading>
+          <button
+            type="button"
+            onClick={() => {
+              setPaneSearch("");
+              setPaneProjectId(null);
+              setDashboardPane((p) => (p === "completed" ? null : "completed"));
+            }}
+            className={`w-full cursor-pointer rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:border-[#16A34A]/50 hover:bg-[#F0FDF4]/50 ${
+              dashboardPane === "completed"
+                ? "border-[#16A34A] bg-[#F0FDF4]/60"
+                : "border-[#E4E4E7] bg-white"
+            }`}
+          >
+            <div className="flex items-baseline justify-between">
+              <span className="text-sm font-medium text-[#52525B]">Completed</span>
+              <span className="text-sm font-bold text-[#1F845A]">{completionPct}%</span>
             </div>
-          </div>
-        </aside>
+            <div className="mt-2 h-2 overflow-hidden rounded-full bg-[#F4F4F5]">
+              <motion.div
+                className="h-full rounded-full bg-[#22A06B]"
+                initial={{ width: 0 }}
+                animate={{ width: `${completionPct}%` }}
+                transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
+              />
+            </div>
+            <p className="mt-2 text-xs text-[#71717A]">
+              {completedTasks} of {totalTasks} issues done
+            </p>
+          </button>
+            </>
+          );
+          return (
+            <>
+              <aside className="hidden shrink-0 flex-col border-r border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:w-64">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                  {renderSidebar(() => {})}
+                </div>
+              </aside>
+
+              <AnimatePresence>
+                {mobileNavOpen && (
+                  <div className="fixed inset-0 z-50 lg:hidden">
+                    <motion.div
+                      className="absolute inset-0 bg-[#09090B]/40 backdrop-blur-[2px]"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                      onClick={() => setMobileNavOpen(false)}
+                    />
+                    <motion.aside
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Navigation"
+                      className="absolute inset-y-0 left-0 flex w-[min(18rem,85vw)] flex-col bg-white shadow-2xl"
+                      initial={{ x: "-100%" }}
+                      animate={{ x: 0 }}
+                      exit={{ x: "-100%" }}
+                      transition={{ type: "spring", stiffness: 380, damping: 36 }}
+                    >
+                      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#E4E4E7] px-3">
+                        <BrandMark area="Admin console" />
+                        <button
+                          type="button"
+                          onClick={() => setMobileNavOpen(false)}
+                          aria-label="Close menu"
+                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+                      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                        {renderSidebar(() => setMobileNavOpen(false))}
+                      </div>
+                    </motion.aside>
+                  </div>
+                )}
+              </AnimatePresence>
+            </>
+          );
+        })()}
 
         {/* ============================ MAIN ============================ */}
         <main className="min-w-0 flex-1 p-4 sm:p-6">
-          <div className="mb-4 flex flex-col gap-3 border-b border-[#E4E4E7] pb-4 sm:flex-row sm:items-end sm:justify-between">
+          <div
+            className={`mb-4 flex flex-col gap-3 border-b border-[#E4E4E7] pb-4 sm:flex-row sm:items-end sm:justify-between ${
+              activeTab === "dashboard" ? "hidden" : ""
+            }`}
+          >
             <div>
               <nav className="flex items-center gap-1.5 text-xs text-[#71717A]">
                 <span>Admin console</span>
@@ -790,7 +943,6 @@ export default function AdminPanelPage() {
               </AnimatePresence>
             </div>
 
-            {activeTab === "dashboard" && <LiveClock />}
           </div>
 
           <AnimatePresence>
@@ -823,7 +975,115 @@ export default function AdminPanelPage() {
           {/* =========================== DASHBOARD =========================== */}
           {activeTab === "dashboard" && (
             <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {/* Split header: greeting + actions on the left, 2x2 stats on the right */}
+              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+                <div className="flex flex-col justify-between gap-5 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] p-5">
+                  <div>
+                    <nav className="flex items-center gap-1.5 text-xs text-[#71717A]">
+                      <span>Admin console</span>
+                      <span className="text-[#D4D4D8]">/</span>
+                      <span className="font-medium text-[#09090B]">Dashboard</span>
+                    </nav>
+                    <h1 className="mt-2 text-xl font-semibold tracking-tight text-[#09090B] sm:text-2xl">
+                      {pageTitle.dashboard}
+                    </h1>
+                    <div className="mt-1">
+                      <LiveClock />
+                    </div>
+                  </div>
+                  {/* Today at a glance: what needs doing, each item jumps to where it's handled */}
+                  {(() => {
+                    const dueTodayCount = dueTodayTickets.length;
+                    const openPane = (pane: "new" | "overdue" | "today" | "unassigned") => {
+                      setPaneSearch("");
+                      setPaneProjectId(null);
+                      setDashboardPane(pane);
+                    };
+                    const chips = [
+                      {
+                        key: "new",
+                        n: attentionCounts.new,
+                        label: attentionCounts.new === 1 ? "new client request" : "new client requests",
+                        icon: <Inbox size={13} />,
+                        color: "#7C3AED",
+                        soft: "#F5F3FF",
+                        onClick: () => openPane("new"),
+                      },
+                      {
+                        key: "overdue",
+                        n: attentionCounts.overdue,
+                        label: "overdue",
+                        icon: <AlarmClock size={13} />,
+                        color: "#DC2626",
+                        soft: "#FEF2F2",
+                        onClick: () => openPane("overdue"),
+                      },
+                      {
+                        key: "today",
+                        n: dueTodayCount,
+                        label: "due today",
+                        icon: <CalendarClock size={13} />,
+                        color: "#D97706",
+                        soft: "#FFFBEB",
+                        onClick: () => openPane("today"),
+                      },
+                      {
+                        key: "unassigned",
+                        n: attentionCounts.unassigned,
+                        label: "high priority unassigned",
+                        icon: <UserPlus size={13} />,
+                        color: "#2563EB",
+                        soft: "#EFF6FF",
+                        onClick: () => openPane("unassigned"),
+                      },
+                    ].filter((c) => c.n > 0);
+                    return (
+                      <div className="border-t border-[#E4E4E7] pt-4">
+                        <div className="mb-2.5 flex items-center justify-between gap-3">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                            Today at a glance
+                          </p>
+                          <p className="text-[11px] font-medium tabular-nums text-[#71717A]">
+                            <span className="text-[#16A34A]">{completionPct}%</span> complete
+                          </p>
+                        </div>
+                        {chips.length === 0 ? (
+                          <p className="flex items-center gap-1.5 text-[13px] font-medium text-[#16A34A]">
+                            <CheckCircle2 size={15} /> Nothing urgent — you&apos;re all caught up.
+                          </p>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {chips.map((c) => (
+                              <button
+                                key={c.key}
+                                type="button"
+                                onClick={c.onClick}
+                                aria-label={`${c.n} ${c.label}`}
+                                aria-pressed={dashboardPane === c.key}
+                                style={{ "--chip": c.color, "--chip-soft": c.soft } as CSSProperties}
+                                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-2.5 text-xs font-medium text-[#52525B] transition-all duration-150 hover:-translate-y-0.5 hover:border-[var(--chip)] hover:bg-[var(--chip-soft)] hover:text-[var(--chip)] hover:shadow-xs aria-pressed:border-[var(--chip)] aria-pressed:bg-[var(--chip-soft)] aria-pressed:text-[var(--chip)]"
+                              >
+                                <span className="text-[var(--chip)]">{c.icon}</span>
+                                <span className="font-semibold tabular-nums text-[#09090B]">{c.n}</span>
+                                {c.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#E4E4E7]">
+                          <motion.div
+                            className="h-full rounded-full bg-[#22A06B]"
+                            initial={{ width: 0 }}
+                            animate={{ width: `${completionPct}%` }}
+                            transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <StatCard
                   icon={<Layers size={16} />}
                   label="Total issues"
@@ -870,10 +1130,11 @@ export default function AdminPanelPage() {
                   }}
                 />
               </div>
+              </div>
 
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
                 {/* -------------------- NEEDS YOUR ATTENTION -------------------- */}
-                <Panel className="lg:col-span-7">
+                <Panel id="dash-attention" className="lg:col-span-7">
                   <PanelHeader
                     icon={<BellRing size={17} />}
                     color="#C9372C"
@@ -1016,7 +1277,7 @@ export default function AdminPanelPage() {
                 </Panel>
 
                 {/* -------------------- DUE SOON -------------------- */}
-                <Panel className="lg:col-span-5">
+                <Panel id="dash-due" className="lg:col-span-5">
                   <PanelHeader
                     icon={<CalendarClock size={17} />}
                     color="#52525B"
@@ -1214,7 +1475,19 @@ export default function AdminPanelPage() {
                     {filteredBoards.length === 0 ? (
                       <EmptyState icon={<FolderKanban size={22} />} text="No matching projects." />
                     ) : (
-                      filteredBoards.map((b) => <ProjectSummary key={b.boardId} board={b} compact />)
+                      filteredBoards.map((b) => (
+                        <ProjectSummary
+                          key={b.boardId}
+                          board={b}
+                          compact
+                          active={dashboardPane === "projects" && paneProjectId === b.boardId}
+                          onOpen={() => {
+                            setPaneSearch("");
+                            setDashboardPane("projects");
+                            setPaneProjectId(b.boardId);
+                          }}
+                        />
+                      ))
                     )}
                   </div>
                 </Panel>
@@ -2075,6 +2348,33 @@ export default function AdminPanelPage() {
                         selectTab("tasks");
                       },
                     },
+                    new: {
+                      title: "New client requests",
+                      count: attentionCounts.new,
+                      color: "#7C3AED",
+                      soft: "#F5F3FF",
+                      icon: <Inbox size={15} />,
+                      openLabel: "Show in Needs your attention",
+                      onOpenFull: () => jumpToDashSection("dash-attention", "new"),
+                    },
+                    today: {
+                      title: "Due today",
+                      count: dueTodayTickets.length,
+                      color: "#D97706",
+                      soft: "#FFFBEB",
+                      icon: <CalendarClock size={15} />,
+                      openLabel: "Show in Due soon",
+                      onOpenFull: () => jumpToDashSection("dash-due"),
+                    },
+                    unassigned: {
+                      title: "High priority, unassigned",
+                      count: attentionCounts.unassigned,
+                      color: "#2563EB",
+                      soft: "#EFF6FF",
+                      icon: <UserPlus size={15} />,
+                      openLabel: "Show in Needs your attention",
+                      onOpenFull: () => jumpToDashSection("dash-attention", "unassigned"),
+                    },
                     projects: {
                       title: "Client projects",
                       count: totalProjects,
@@ -2098,6 +2398,16 @@ export default function AdminPanelPage() {
                         ? activeTickets
                             .filter((t) => {
                               if (t.boardId !== selectedPaneProject.boardId) return false;
+                              const f = paneProjectFilter;
+                              if (f === "done" && !isDoneList(t.list)) return false;
+                              if (f === "open" && isDoneList(t.list)) return false;
+                              if (
+                                f === "overdue" &&
+                                !(t.dueDate && t.dueDate < today && !isDoneList(t.list))
+                              ) {
+                                return false;
+                              }
+                              if (f?.startsWith("list:") && t.list !== f.slice(5)) return false;
                               if (!pq) return true;
                               return `${t.ticketKey} ${t.title} ${t.list} ${t.assignee?.name || ""}`
                                 .toLowerCase()
@@ -2108,6 +2418,16 @@ export default function AdminPanelPage() {
                       : activeTickets
                           .filter((t) => {
                             if (dashboardPane === "completed" && !isDoneList(t.list)) return false;
+                            if (dashboardPane === "new" && !newRequestKeys.has(`${t.boardId}:${t.id}`)) return false;
+                            if (
+                              dashboardPane === "unassigned" &&
+                              !unassignedPriorityKeys.has(`${t.boardId}:${t.id}`)
+                            ) {
+                              return false;
+                            }
+                            if (dashboardPane === "today" && !(t.dueDate === today && !isDoneList(t.list))) {
+                              return false;
+                            }
                             if (
                               dashboardPane === "overdue" &&
                               !(t.dueDate && t.dueDate < today && !isDoneList(t.list))
@@ -2180,52 +2500,110 @@ export default function AdminPanelPage() {
 
                         <div className="border-b border-[#F4F4F5] bg-[#FAFAFA] px-4 py-3">
                           <div className="grid grid-cols-3 gap-2 text-center">
-                            <div className="rounded-lg border border-[#E4E4E7] bg-white px-2 py-2">
-                              <p className="text-[10px] font-medium uppercase tracking-wider text-[#71717A]">
-                                Progress
-                              </p>
-                              <p className="mt-0.5 text-sm font-semibold text-[#16A34A] tabular-nums">
-                                {projPct}%
-                              </p>
-                            </div>
-                            <div className="rounded-lg border border-[#E4E4E7] bg-white px-2 py-2">
-                              <p className="text-[10px] font-medium uppercase tracking-wider text-[#71717A]">
-                                Open
-                              </p>
-                              <p className="mt-0.5 text-sm font-semibold text-[#09090B] tabular-nums">
-                                {openCount}
-                              </p>
-                            </div>
-                            <div className="rounded-lg border border-[#E4E4E7] bg-white px-2 py-2">
-                              <p className="text-[10px] font-medium uppercase tracking-wider text-[#71717A]">
-                                Overdue
-                              </p>
-                              <p
-                                className={`mt-0.5 text-sm font-semibold tabular-nums ${
-                                  selectedPaneProject.overdueCards > 0
-                                    ? "text-[#DC2626]"
-                                    : "text-[#09090B]"
-                                }`}
-                              >
-                                {selectedPaneProject.overdueCards}
-                              </p>
-                            </div>
+                            {(
+                              [
+                                {
+                                  key: "done",
+                                  label: "Progress",
+                                  value: `${projPct}%`,
+                                  color: "#16A34A",
+                                  soft: "#F0FDF4",
+                                  valueColor: "#16A34A",
+                                  title: "Show completed issues",
+                                },
+                                {
+                                  key: "open",
+                                  label: "Open",
+                                  value: openCount,
+                                  color: "#2563EB",
+                                  soft: "#EFF6FF",
+                                  valueColor: "#09090B",
+                                  title: "Show open issues",
+                                },
+                                {
+                                  key: "overdue",
+                                  label: "Overdue",
+                                  value: selectedPaneProject.overdueCards,
+                                  color: "#DC2626",
+                                  soft: "#FEF2F2",
+                                  valueColor:
+                                    selectedPaneProject.overdueCards > 0 ? "#DC2626" : "#09090B",
+                                  title: "Show overdue issues",
+                                },
+                              ] as const
+                            ).map((stat) => {
+                              const active = paneProjectFilter === stat.key;
+                              return (
+                                <button
+                                  key={stat.key}
+                                  type="button"
+                                  title={stat.title}
+                                  aria-pressed={active}
+                                  onClick={() => setPaneProjectFilter(active ? null : stat.key)}
+                                  style={
+                                    {
+                                      "--accent": stat.color,
+                                      "--accent-soft": stat.soft,
+                                    } as CSSProperties
+                                  }
+                                  className={`cursor-pointer rounded-lg border px-2 py-2 transition hover:-translate-y-px hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:shadow-sm ${
+                                    active
+                                      ? "border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]"
+                                      : "border-[#E4E4E7] bg-white"
+                                  }`}
+                                >
+                                  <p
+                                    className="text-[10px] font-medium uppercase tracking-wider"
+                                    style={{ color: active ? stat.color : "#71717A" }}
+                                  >
+                                    {stat.label}
+                                  </p>
+                                  <p
+                                    className="mt-0.5 text-sm font-semibold tabular-nums"
+                                    style={{ color: stat.valueColor }}
+                                  >
+                                    {stat.value}
+                                  </p>
+                                </button>
+                              );
+                            })}
                           </div>
                           <div className="mt-2.5 flex flex-wrap gap-1.5">
                             {selectedPaneProject.lists.map((l) => {
                               const theme = listTheme(l);
                               const count = selectedPaneProject.statusCounts[l] || 0;
+                              const key = `list:${l}`;
+                              const active = paneProjectFilter === key;
                               return (
-                                <span
+                                <button
                                   key={l}
-                                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                                  style={{ background: theme.soft, color: theme.text }}
+                                  type="button"
+                                  aria-pressed={active}
+                                  title={`Show ${l} issues`}
+                                  onClick={() => setPaneProjectFilter(active ? null : key)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ring-inset transition hover:ring-1 hover:brightness-95"
+                                  style={
+                                    {
+                                      background: active ? theme.text : theme.soft,
+                                      color: active ? "#FFFFFF" : theme.text,
+                                      "--tw-ring-color": theme.text,
+                                    } as CSSProperties
+                                  }
                                 >
                                   {l}
                                   <span className="tabular-nums opacity-75">{count}</span>
-                                </span>
+                                </button>
                               );
                             })}
+                            {paneProjectFilter && (
+                              <button
+                                type="button"
+                                onClick={() => setPaneProjectFilter(null)}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                              >
+                                <X size={10} /> Clear
+                              </button>
+                            )}
                           </div>
                         </div>
 
@@ -2259,10 +2637,16 @@ export default function AdminPanelPage() {
                                     key={`${t.boardId}:${t.id}`}
                                     type="button"
                                     onClick={() => setSelectedTicketKey(`${t.boardId}:${t.id}`)}
-                                    className="w-full cursor-pointer rounded-xl border border-[#E4E4E7] bg-white p-3 text-left transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+                                    style={
+                                      {
+                                        "--accent": theme.text,
+                                        "--accent-soft": theme.soft,
+                                      } as CSSProperties
+                                    }
+                                    className="group w-full cursor-pointer rounded-xl border border-[#E4E4E7] bg-white p-3 text-left transition hover:-translate-y-px hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:shadow-sm"
                                   >
                                     <div className="flex items-center justify-between gap-2">
-                                      <span className="font-mono text-[11px] font-semibold text-[#71717A]">
+                                      <span className="font-mono text-[11px] font-semibold text-[#71717A] transition group-hover:text-[var(--accent)]">
                                         {t.ticketKey}
                                       </span>
                                       <span
@@ -2540,9 +2924,10 @@ export default function AdminPanelPage() {
                 lists={selectedTicket.boardLists}
                 assignableUsers={data.users.filter(
                   (u) =>
-                    u.role === "admin" ||
-                    u.boardId === selectedTicket.boardId ||
-                    (u.boardIds || []).includes(selectedTicket.boardId)
+                    u.active !== false &&
+                    (u.role === "admin" ||
+                      u.boardId === selectedTicket.boardId ||
+                      (u.boardIds || []).includes(selectedTicket.boardId))
                 )}
                 userRole="admin"
                 saving={saving}
@@ -2697,7 +3082,7 @@ function LiveClock() {
   }, []);
   if (!now) return null;
   return (
-    <p className="text-xs font-medium tabular-nums text-[#71717A] sm:text-right">
+    <p className="text-xs font-medium tabular-nums text-[#71717A]">
       <time dateTime={now.toISOString()}>
         {now.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
         <span className="mx-1.5 text-[#D4D4D8]" aria-hidden>
@@ -2711,7 +3096,19 @@ function LiveClock() {
   );
 }
 
-function ProjectSummary({ board, compact }: { board: BoardSummary; compact?: boolean }) {
+function ProjectSummary({
+  board,
+  compact,
+  active,
+  onOpen,
+}: {
+  board: BoardSummary;
+  compact?: boolean;
+  /** Highlights the card whose detail pane is open. */
+  active?: boolean;
+  /** When set, clicking a compact card opens its detail pane instead of navigating to the board. */
+  onOpen?: () => void;
+}) {
   const pct = Math.round((board.completedCards / (board.totalCards || 1)) * 100);
   const total = board.totalCards || 1;
   return (
@@ -2720,7 +3117,9 @@ function ProjectSummary({ board, compact }: { board: BoardSummary; compact?: boo
     <div
       className={
         compact
-          ? "relative rounded-lg border border-[#E4E4E7] p-3.5 transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
+          ? `relative rounded-lg border p-3.5 transition hover:border-[#D4D4D8] hover:bg-[#FAFAFA] ${
+              active ? "border-[#18181B] bg-[#FAFAFA] ring-1 ring-[#18181B]" : "border-[#E4E4E7]"
+            }`
           : ""
       }
     >
@@ -2734,13 +3133,24 @@ function ProjectSummary({ board, compact }: { board: BoardSummary; compact?: boo
             {initials(board.clientName)}
           </span>
           <div className="min-w-0">
-            <Link
-              href={boardHref(board.boardId)}
-              className={`block truncate font-bold text-[#09090B] transition hover:text-[#18181B] ${compact ? "text-sm after:absolute after:inset-0 after:rounded-lg after:content-['']" : "text-base"
-                }`}
-            >
-              {board.clientName}
-            </Link>
+            {compact && onOpen ? (
+              <button
+                type="button"
+                onClick={onOpen}
+                aria-expanded={active}
+                className="block max-w-full cursor-pointer truncate text-left text-sm font-bold text-[#09090B] transition after:absolute after:inset-0 after:rounded-lg after:content-[''] hover:text-[#18181B] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-[#388BFF]"
+              >
+                {board.clientName}
+              </button>
+            ) : (
+              <Link
+                href={boardHref(board.boardId)}
+                className={`block truncate font-bold text-[#09090B] transition hover:text-[#18181B] ${compact ? "text-sm after:absolute after:inset-0 after:rounded-lg after:content-['']" : "text-base"
+                  }`}
+              >
+                {board.clientName}
+              </Link>
+            )}
             <p className="truncate text-xs text-[#71717A]">{board.boardId}</p>
           </div>
         </div>

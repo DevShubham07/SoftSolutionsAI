@@ -66,7 +66,7 @@ export async function POST(request: Request) {
         {
           telegramChatId: chat,
           telegramUsername: update.message?.from?.username || update.message?.from?.first_name || null,
-          notifications: { email: user.notifications?.email ?? true, telegram: true },
+          notifications: { telegram: true },
         },
         ["telegramLinkCode", "telegramLinkExpires"]
       );

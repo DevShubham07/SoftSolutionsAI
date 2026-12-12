@@ -2,6 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
+import { safeNextPath } from "@/lib/client-links";
+
+/** Where to go after sign-in: the page that sent the user here (e.g. a shared issue link). */
+function nextPath(): string | null {
+  return safeNextPath(new URLSearchParams(window.location.search).get("next"));
+}
 
 export default function ClientLoginPage() {
   const router = useRouter();
@@ -15,7 +21,7 @@ export default function ClientLoginPage() {
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.authenticated) {
-          router.replace(data.user?.role === "admin" ? "/client/admin" : "/client/board");
+          router.replace(nextPath() ?? (data.user?.role === "admin" ? "/client/admin" : "/client/board"));
         } else {
           setLoading(false);
         }
@@ -50,7 +56,7 @@ export default function ClientLoginPage() {
         return;
       }
       setLoading(false);
-      router.replace(data.user?.role === "admin" ? "/client/admin" : "/client/board");
+      router.replace(nextPath() ?? (data.user?.role === "admin" ? "/client/admin" : "/client/board"));
     } catch {
       setError("Network error. Please try again.");
       setLoading(false);

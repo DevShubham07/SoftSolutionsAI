@@ -229,6 +229,7 @@ async function executeTool(
         clientEditable: true,
         archived: false,
         createdBy: user.name,
+        createdById: user.id,
         createdByRole: user.role,
         createdAt: now,
         updatedAt: now,

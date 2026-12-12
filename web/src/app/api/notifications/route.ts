@@ -4,17 +4,10 @@ import { getSessionFromCookies } from "@/lib/client-auth";
 import {
   DEFAULT_NOTIFICATION_PREFS,
   getUserById,
+  insertInAppNotifications,
   updateUserFields,
 } from "@/lib/client-storage";
-import {
-  appUrl,
-  escapeHtml,
-  isEmailConfigured,
-  isTelegramConfigured,
-  sendEmail,
-  sendTelegram,
-  telegramBotUsername,
-} from "@/lib/notify";
+import { escapeHtml, isTelegramConfigured, sendTelegram, telegramBotUsername } from "@/lib/notify";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 
@@ -22,14 +15,12 @@ async function loadSettings(userId: string) {
   const user = await getUserById(userId);
   if (!user) return null;
   return {
-    email: user.email,
     prefs: { ...DEFAULT_NOTIFICATION_PREFS, ...(user.notifications || {}) },
     telegram: {
       connected: Boolean(user.telegramChatId),
       username: user.telegramUsername || null,
     },
     channels: {
-      email: isEmailConfigured(),
       telegram: isTelegramConfigured(),
     },
   };
@@ -50,7 +41,6 @@ export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       action?: string;
-      email?: boolean;
       telegram?: boolean;
     };
     const user = await getUserById(session.userId);
@@ -61,7 +51,6 @@ export async function POST(request: Request) {
       case "prefs": {
         await updateUserFields(user.id, {
           notifications: {
-            email: typeof body.email === "boolean" ? body.email : prefs.email,
             telegram: typeof body.telegram === "boolean" ? body.telegram : prefs.telegram,
           },
         });
@@ -92,21 +81,28 @@ export async function POST(request: Request) {
       case "test": {
         const sent: string[] = [];
         const failed: string[] = [];
-        const link = `${appUrl(new URL(request.url).origin)}/client/board`;
-        if (isEmailConfigured() && prefs.email) {
-          try {
-            await sendEmail(
-              user.email,
-              "Test notification from SoftSolutionsAI",
-              `<p style="font-family:Arial,sans-serif;color:#172B4D">Hi ${escapeHtml(user.name)}, email notifications are working. <a href="${escapeHtml(link)}">Open your board</a>.</p>`,
-              `Hi ${user.name}, email notifications are working. ${link}`
-            );
-            sent.push("email");
-          } catch (err) {
-            console.error("Test email failed:", err);
-            failed.push("email");
-          }
-        }
+        // Always drop a test entry in the bell so the in-app feed can be checked too.
+        const now = new Date();
+        await insertInAppNotifications([
+          {
+            id: crypto.randomUUID(),
+            userId: user.id,
+            kind: "test",
+            boardId: null,
+            cardId: null,
+            commentId: null,
+            issueKey: null,
+            cardTitle: null,
+            boardName: null,
+            headline: "Test notification: in-app notifications are working",
+            quote: null,
+            actorName: null,
+            createdAt: now.toISOString(),
+            read: false,
+            expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+          },
+        ]);
+        sent.push("in-app");
         if (isTelegramConfigured() && prefs.telegram && user.telegramChatId) {
           try {
             await sendTelegram(user.telegramChatId, `Hi ${escapeHtml(user.name)}, Telegram notifications are working.`);

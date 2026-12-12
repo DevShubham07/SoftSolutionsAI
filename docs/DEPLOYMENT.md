@@ -1,6 +1,6 @@
 # SoftSolutionsAI — Deployment & Handover Guide
 
-Step-by-step setup guide for deploying **SoftSolutionsAI** (`web/`) to production on **Vercel** with **MongoDB Atlas**, **Telegram notifications**, and optional **Email (SMTP)**.
+Step-by-step setup guide for deploying **SoftSolutionsAI** (`web/`) to production on **Vercel** with **MongoDB Atlas**, and **Telegram notifications** (in-app bell notifications work with no extra setup).
 
 ---
 
@@ -43,7 +43,6 @@ All users, boards, tasks, comments, and audit history are stored in MongoDB (`us
 | `TELEGRAM_BOT_TOKEN` | Optional | Bot token from `@BotFather` |
 | `TELEGRAM_BOT_USERNAME` | Optional | Bot username without `@` (e.g. `SoftSolutionAibot`) |
 | `TELEGRAM_WEBHOOK_SECRET` | Optional* | Random secret verifying Telegram webhook requests (*required if Telegram is enabled) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | Optional | SMTP settings for email notifications |
 
 Generate `AUTH_SECRET` and `TELEGRAM_WEBHOOK_SECRET` locally with:
 

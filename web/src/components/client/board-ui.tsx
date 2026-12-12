@@ -221,6 +221,7 @@ export function BoardCardTile({
   isDragging,
   showDropLine,
   projectName,
+  footerAction,
   onOpen,
   onDragStart,
   onDragEnd,
@@ -238,6 +239,8 @@ export function BoardCardTile({
   dropColor?: string;
   columnColor?: string;
   projectName?: string;
+  /** Extra control shown next to the assignee (e.g. the mobile "move to" button). */
+  footerAction?: ReactNode;
   onOpen: () => void;
   onDragStart: (e: DragEvent) => void;
   onDragEnd: () => void;
@@ -354,6 +357,8 @@ export function BoardCardTile({
               </span>
             )}
           </div>
+          <div className="flex items-center gap-1.5">
+          {footerAction}
           {card.assignee ? (
             <Avatar name={card.assignee.name} size={22} />
           ) : (
@@ -364,6 +369,7 @@ export function BoardCardTile({
               <UserIcon size={11} />
             </span>
           )}
+          </div>
         </div>
       </div>
     </motion.div>
@@ -378,9 +384,17 @@ export function SidebarHeading({ children }: { children: ReactNode }) {
   );
 }
 
-export function Panel({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function Panel({
+  children,
+  className = "",
+  id,
+}: {
+  children: ReactNode;
+  className?: string;
+  id?: string;
+}) {
   return (
-    <section className={`rounded-xl border border-[#E4E4E7] bg-white p-5 ${className}`}>
+    <section id={id} className={`scroll-mt-20 rounded-xl border border-[#E4E4E7] bg-white p-5 ${className}`}>
       {children}
     </section>
   );
@@ -558,7 +572,9 @@ export function StatCard({
           borderColor: active ? accent : `${accent}55`,
           boxShadow: `0 12px 28px -10px ${accent}33`,
         }
-      : {};
+      : isAlert
+        ? { borderColor: "#FECACA" }
+        : {};
 
   if (onClick) {
     return (

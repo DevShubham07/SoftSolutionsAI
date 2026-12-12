@@ -87,7 +87,7 @@ export function OpenInClaudeMenu({
       </button>
 
       {open && (
-        <div className="absolute right-0 z-50 mt-1.5 w-68 rounded-xl border border-[#E4E4E7] bg-white p-1.5 shadow-lg">
+        <div className="fixed inset-x-3 top-[3.75rem] z-50 rounded-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1.5 sm:w-68 border border-[#E4E4E7] bg-white p-1.5 shadow-lg">
           <button
             type="button"
             onClick={openClaudeApp}

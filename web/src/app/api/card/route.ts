@@ -139,6 +139,7 @@ async function handleCardMutation(request: Request) {
           clientEditable,
           archived: false,
           createdBy: session.name,
+          createdById: session.userId,
           createdByRole: session.role,
           createdAt: now,
           updatedAt: now,

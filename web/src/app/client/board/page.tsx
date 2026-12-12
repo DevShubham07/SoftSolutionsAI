@@ -5,9 +5,11 @@ import {
   AlarmClock,
   Archive,
   ArrowRight,
+  ArrowRightLeft,
   ChartColumn,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronsUpDown,
   Clock,
   GripVertical,
@@ -18,6 +20,7 @@ import {
   ListTodo,
   Lock,
   LogOut,
+  Menu,
   MessageSquare,
   Plus,
   Search,
@@ -34,6 +37,7 @@ import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  CSSProperties,
   DragEvent,
   FormEvent,
   ReactNode,
@@ -70,6 +74,7 @@ import { NotificationsMenu } from "@/components/client/notifications-menu";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { loginHrefForCurrentPage } from "@/lib/client-links";
 import { buildBoardClaudePrompt } from "@/lib/claude-prompt";
 import { AdminNav, boardHref } from "@/components/client/admin-nav";
 import type { AssignableUser, BoardCard } from "@/lib/client-storage";
@@ -138,6 +143,27 @@ export default function ClientBoardPage() {
   const [search, setSearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
   const [mobileList, setMobileList] = useState<string>("To do");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  // Touch screens can't drag cards: the card's "Move" button opens this sheet instead.
+  const [moveSheetCardId, setMoveSheetCardId] = useState<string | null>(null);
+  const [mobileActivityOpen, setMobileActivityOpen] = useState(false);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
+
+  // Mobile nav drawer: close on Escape, lock page scroll while open.
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileNavOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [mobileNavOpen]);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const [boardActivityTab, setBoardActivityTab] = useState<ActivityTab>("all");
@@ -169,7 +195,6 @@ export default function ClientBoardPage() {
   const [creatingBoard, setCreatingBoard] = useState(false);
   const [newBoardName, setNewBoardName] = useState("");
   const [boardCreateBusy, setBoardCreateBusy] = useState(false);
-  const boardMenuRef = useRef<HTMLDivElement>(null);
   const urlReadyRef = useRef(false);
 
   const [dragCardId, setDragCardId] = useState<string | null>(null);
@@ -193,7 +218,7 @@ export default function ClientBoardPage() {
       const query = boardId ? `?boardId=${encodeURIComponent(boardId)}` : "";
       const res = await fetch(`/api/board${query}`, { credentials: "same-origin" });
       if (res.status === 401) {
-        router.replace("/client");
+        router.replace(loginHrefForCurrentPage());
         return;
       }
       if (!res.ok) {
@@ -205,7 +230,7 @@ export default function ClientBoardPage() {
             user?: { role?: string };
           };
           if (authJson.authenticated && authJson.user?.role === "admin") {
-            router.replace("/client/admin");
+            router.replace(`/client/admin${window.location.search}`);
             return;
           }
         }
@@ -223,6 +248,7 @@ export default function ClientBoardPage() {
       setLoadError(null);
       setData(json);
       setLoading(false);
+      return json;
     },
     [router]
   );
@@ -233,13 +259,23 @@ export default function ClientBoardPage() {
     const initialView = params.get("view") as BoardView | null;
     const initialCard = params.get("cardId");
     const initialComment = params.get("commentId");
+    const initialCreate = params.get("create") === "1";
+    if (initialCreate) {
+      // One-shot: don't reopen the form on refresh.
+      params.delete("create");
+      window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+    }
     void (async () => {
       if (initialView && ["dashboard", "kanban", "issues", "summary"].includes(initialView)) {
         setView(initialView);
       } else if (initialBoard) {
         setView("kanban");
       }
-      await loadBoard(initialBoard);
+      const loaded = await loadBoard(initialBoard);
+      if (initialCreate && loaded?.board) {
+        setCreateList(loaded.board.lists[0] || "To do");
+        setShowCreateModal(true);
+      }
       if (initialCard) {
         setSelectedCardId(initialCard);
         setActiveIssueId(initialCard);
@@ -265,7 +301,8 @@ export default function ClientBoardPage() {
   useEffect(() => {
     if (!boardMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
-      if (boardMenuRef.current && !boardMenuRef.current.contains(e.target as Node)) {
+      // The menu is rendered in both the desktop sidebar and the mobile drawer.
+      if (!(e.target as Element | null)?.closest?.("[data-board-menu]")) {
         setBoardMenuOpen(false);
         setCreatingBoard(false);
       }
@@ -300,7 +337,7 @@ export default function ClientBoardPage() {
         const res = await fetch("/api/login", { credentials: "same-origin" });
         const json = (await res.json()) as { authenticated?: boolean };
         if (!json?.authenticated) {
-          router.replace("/client");
+          router.replace(loginHrefForCurrentPage());
         }
       } catch {
         // ignore transient network errors
@@ -803,11 +840,20 @@ export default function ClientBoardPage() {
     <div className="flex min-h-screen flex-col bg-[#FAFAFA] text-[15px] text-[#09090B]">
       {/* ============================ TOP BAR ============================ */}
       <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-[#E4E4E7] bg-white/90 px-3 backdrop-blur-md sm:px-5">
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          aria-label="Open menu"
+          aria-expanded={mobileNavOpen}
+          className="-ml-1 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#52525B] transition hover:bg-[#F4F4F5] hover:text-[#09090B] lg:hidden"
+        >
+          <Menu size={18} />
+        </button>
         <div className="shrink-0">
           <BrandMark area={isAdmin ? "Admin console" : "Client portal"} />
         </div>
 
-        <div className="mx-auto flex min-w-0 flex-1 max-w-xl items-center">
+        <div className="mx-auto hidden min-w-0 max-w-xl flex-1 items-center sm:flex">
           <label className="group relative flex w-full items-center">
             <Search
               size={15}
@@ -828,7 +874,18 @@ export default function ClientBoardPage() {
           </label>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-1.5 sm:ml-0 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileSearchOpen(true)}
+            aria-label="Search"
+            className={`relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg transition hover:bg-[#F4F4F5] sm:hidden ${
+              search ? "text-[#09090B]" : "text-[#52525B]"
+            }`}
+          >
+            <Search size={18} />
+            {search && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#2563EB]" />}
+          </button>
           {hasBoard && (
             <>
               <button
@@ -883,7 +940,15 @@ export default function ClientBoardPage() {
             </Link>
           )}
 
-          <NotificationsMenu />
+          <NotificationsMenu
+            onOpenNotification={async (n) => {
+              if (!n.boardId || !n.cardId) return;
+              await loadBoard(n.boardId);
+              setSelectedCardId(n.cardId);
+              setActiveIssueId(n.cardId);
+              setHighlightCommentId(n.commentId);
+            }}
+          />
 
           <div className="ml-1 hidden items-center gap-2.5 border-l border-[#E4E4E7] pl-3 md:flex">
             <Avatar name={user.name} size={34} className="ring-2 ring-white shadow-sm" />
@@ -903,12 +968,47 @@ export default function ClientBoardPage() {
             <LogOut size={18} />
           </button>
         </div>
+
+        {/* Mobile: search expands over the header */}
+        <AnimatePresence>
+          {mobileSearchOpen && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.12 }}
+              className="absolute inset-0 z-10 flex items-center gap-2 bg-white px-3 sm:hidden"
+            >
+              <label className="relative flex min-w-0 flex-1 items-center">
+                <Search size={15} className="pointer-events-none absolute left-3 text-[#71717A]" />
+                <input
+                  type="search"
+                  autoFocus
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={(e) => e.key === "Escape" && setMobileSearchOpen(false)}
+                  placeholder="Search issues, keys, people…"
+                  aria-label="Search"
+                  className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-9 pr-3 text-[16px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] focus:border-[#18181B] focus:bg-white sm:text-[13px]"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => setMobileSearchOpen(false)}
+                className="h-9 shrink-0 cursor-pointer rounded-lg px-2.5 text-[13px] font-medium text-[#52525B] transition hover:bg-[#F4F4F5]"
+              >
+                Cancel
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </header>
 
       {/* ========================= SIDEBAR + MAIN ========================= */}
       <div className="flex flex-1 flex-col lg:flex-row">
-        <aside className="flex w-full shrink-0 flex-col justify-between border-b border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:w-64 lg:border-r lg:border-b-0">
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+        {(() => {
+          const renderSidebar = (closeNav: () => void) => (
+            <>
             {/* Project / Workspace Board Switcher */}
             {isAdmin ? (
               <div className="flex items-center gap-2.5 px-1 py-1">
@@ -926,7 +1026,7 @@ export default function ClientBoardPage() {
                 </div>
               </div>
             ) : (
-              <div ref={boardMenuRef} className="relative">
+              <div data-board-menu className="relative">
                 <button
                   type="button"
                   onClick={() => setBoardMenuOpen((v) => !v)}
@@ -968,7 +1068,10 @@ export default function ClientBoardPage() {
                             <button
                               key={b.boardId}
                               type="button"
-                              onClick={() => switchBoard(b.boardId)}
+                              onClick={() => {
+                                switchBoard(b.boardId);
+                                closeNav();
+                              }}
                               className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors ${
                                 active
                                   ? "bg-[#F4F4F5] font-semibold text-[#09090B]"
@@ -993,32 +1096,15 @@ export default function ClientBoardPage() {
               </div>
             )}
 
-            {isAdmin && availableBoards.length > 0 && (
-              <div className="mt-3 lg:hidden">
-                <label className="mb-1 block px-1 text-xs font-semibold text-[#71717A]">
-                  Switch client board
-                </label>
-                <select
-                  value={board.boardId}
-                  onChange={(e) => switchBoard(e.target.value)}
-                  className="w-full cursor-pointer rounded-lg border-2 border-[#E4E4E7] bg-white px-2.5 py-2 text-sm font-medium text-[#09090B] outline-none transition hover:bg-[#FAFAFA] focus:border-[#388BFF]"
-                >
-                  {availableBoards.map((b) => (
-                    <option key={b.boardId} value={b.boardId}>
-                      {b.clientName} ({b.boardId})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div className="hidden lg:block">
             {isAdmin && (
               <AdminNav
                 activeTab={null}
                 activeBoardId={board.boardId}
                 boards={availableBoards}
-                onSelectBoard={switchBoard}
+                onSelectBoard={(id) => {
+                  switchBoard(id);
+                  closeNav();
+                }}
               />
             )}
             <SidebarHeading>{isAdmin ? `${board.clientName} board` : "Planning"}</SidebarHeading>
@@ -1032,7 +1118,11 @@ export default function ClientBoardPage() {
                     type="button"
                     disabled={locked}
                     title={locked ? "Assign a board to unlock" : undefined}
-                    onClick={() => !locked && setView(item.id)}
+                    onClick={() => {
+                      if (locked) return;
+                      setView(item.id);
+                      closeNav();
+                    }}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all duration-150 ${
                       locked
                         ? "cursor-not-allowed opacity-40 text-[#71717A]"
@@ -1076,6 +1166,7 @@ export default function ClientBoardPage() {
                   onClick={() => {
                     setPaneSearch("");
                     setClientPane((p) => (p === "completed" ? null : "completed"));
+                    closeNav();
                   }}
                   className={`w-full cursor-pointer rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:border-[#16A34A]/50 hover:bg-[#F0FDF4]/50 ${
                     clientPane === "completed"
@@ -1118,7 +1209,10 @@ export default function ClientBoardPage() {
                       <button
                         key={b.boardId}
                         type="button"
-                        onClick={() => switchBoard(b.boardId)}
+                        onClick={() => {
+                                switchBoard(b.boardId);
+                                closeNav();
+                              }}
                         className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all duration-150 active:scale-[0.98] ${
                           active
                             ? "bg-[#F4F4F5] font-semibold text-[#09090B]"
@@ -1147,10 +1241,15 @@ export default function ClientBoardPage() {
                 </div>
               </>
             )}
-            </div>
-          </div>
-
-          <div className="hidden items-center gap-2.5 border-t border-[#E4E4E7] p-3 lg:flex">
+            </>
+          );
+          return (
+            <>
+              <aside className="hidden shrink-0 flex-col justify-between border-r border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:w-64">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                  {renderSidebar(() => {})}
+                </div>
+          <div className="flex items-center gap-2.5 border-t border-[#E4E4E7] p-3">
             <Avatar name={user.name} size={30} />
             <div className="min-w-0">
               <p className="truncate text-[13px] font-semibold text-[#09090B]">{user.name}</p>
@@ -1159,12 +1258,64 @@ export default function ClientBoardPage() {
               </p>
             </div>
           </div>
-        </aside>
+              </aside>
+
+              <AnimatePresence>
+                {mobileNavOpen && (
+                  <div className="fixed inset-0 z-50 lg:hidden">
+                    <motion.div
+                      className="absolute inset-0 bg-[#09090B]/40 backdrop-blur-[2px]"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                      onClick={() => setMobileNavOpen(false)}
+                    />
+                    <motion.aside
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Navigation"
+                      className="absolute inset-y-0 left-0 flex w-[min(18rem,85vw)] flex-col bg-white shadow-2xl"
+                      initial={{ x: "-100%" }}
+                      animate={{ x: 0 }}
+                      exit={{ x: "-100%" }}
+                      transition={{ type: "spring", stiffness: 380, damping: 36 }}
+                    >
+                      <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#E4E4E7] px-3">
+                        <BrandMark area={isAdmin ? "Admin console" : "Client portal"} />
+                        <button
+                          type="button"
+                          onClick={() => setMobileNavOpen(false)}
+                          aria-label="Close menu"
+                          className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#09090B]"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+                      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
+                        {renderSidebar(() => setMobileNavOpen(false))}
+                      </div>
+          <div className="flex items-center gap-2.5 border-t border-[#E4E4E7] p-3">
+            <Avatar name={user.name} size={30} />
+            <div className="min-w-0">
+              <p className="truncate text-[13px] font-semibold text-[#09090B]">{user.name}</p>
+              <p className="truncate text-[11px] capitalize text-[#71717A]">
+                {user.role} · {board.boardId}
+              </p>
+            </div>
+          </div>
+                    </motion.aside>
+                  </div>
+                )}
+              </AnimatePresence>
+            </>
+          );
+        })()}
 
         <main className="min-w-0 flex-1 p-4 sm:p-6">
           {/* Breadcrumb + title */}
-          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-            <div>
+          <div className="mb-4 flex items-end justify-between gap-3 sm:mb-5 sm:flex-wrap">
+            <div className="min-w-0">
               <nav className="flex items-center gap-1.5 text-sm text-[#71717A]">
                 {isAdmin ? (
                   <>
@@ -1212,60 +1363,75 @@ export default function ClientBoardPage() {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              {/* View switcher */}
-              <div className="flex rounded-lg bg-[#F4F4F5]/70 p-1">
-                {navItems.map((item) => {
-                  const locked = !hasBoard && item.id !== "dashboard";
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={locked}
-                      title={locked ? "Assign a board to unlock" : undefined}
-                      onClick={() => !locked && setView(item.id)}
-                      className={`relative flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
-                        locked
-                          ? "cursor-not-allowed opacity-40 text-[#71717A]"
-                          : view === item.id
-                            ? "cursor-pointer text-[#09090B]"
-                            : "cursor-pointer text-[#71717A] hover:text-[#09090B]"
-                      }`}
-                    >
-                      {view === item.id && (
-                        <motion.span
-                          layoutId="view-pill"
-                          transition={SPRING}
-                          className="absolute inset-0 rounded-md bg-white shadow-sm"
-                        />
-                      )}
-                      <span className="relative">{item.icon}</span>
-                      <span className="relative hidden sm:inline">{item.label}</span>
-                    </button>
-                  );
-                })}
+            {/* Phone: list/archive actions sit beside the title so the filter row has room */}
+            {view !== "dashboard" && (
+              <div className="flex items-center gap-1.5 sm:hidden">
+                {view === "kanban" && (
+                  <button
+                    type="button"
+                    onClick={() => setAddingCustomList((v) => !v)}
+                    aria-label="Add list"
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[#E4E4E7] bg-white text-[#3F3F46] active:bg-[#F4F4F5]"
+                  >
+                    <Plus size={16} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowArchived((v) => !v)}
+                  aria-label={showArchived ? "Hide archived" : `Show archived (${archivedCount})`}
+                  aria-pressed={showArchived}
+                  className={`relative flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border active:bg-[#F4F4F5] ${
+                    showArchived ? "border-[#18181B] bg-[#18181B] text-white" : "border-[#E4E4E7] bg-white text-[#3F3F46]"
+                  }`}
+                >
+                  <Archive size={16} />
+                  {!showArchived && archivedCount > 0 && (
+                    <span className="absolute -right-1.5 -top-1.5 min-w-4 rounded-full bg-[#18181B] px-1 text-center text-[10px] font-semibold leading-4 text-white">
+                      {archivedCount}
+                    </span>
+                  )}
+                </button>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Toolbar: chips + actions (hidden on Dashboard overview) */}
           {view !== "dashboard" && (
-          <div className="mb-5 flex flex-wrap items-center gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {filterItems.slice(1).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setQuickFilter(quickFilter === f.id ? "all" : f.id)}
-                  className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.98] ${
-                    quickFilter === f.id
-                      ? "border-[#18181B] bg-[#F4F4F5] text-[#27272A]"
-                      : "border-[#E4E4E7] bg-white text-[#52525B] hover:border-[#B3B9C4] hover:bg-[#FAFAFA]"
-                  }`}
-                >
-                  {f.label}
-                </button>
-              ))}
+          <div className="mb-4 flex items-center gap-2 sm:mb-5 sm:flex-wrap sm:gap-3">
+            <div className="-mx-4 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-4 py-0.5 [mask-image:linear-gradient(to_right,#000_calc(100%-28px),transparent)] [scrollbar-width:none] sm:mx-0 sm:flex-none sm:flex-wrap sm:overflow-visible sm:px-0 sm:py-0 sm:[mask-image:none] [&::-webkit-scrollbar]:hidden">
+              {filterItems.map((f) => {
+                const on = quickFilter === f.id;
+                const n = filterCounts[f.id];
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setQuickFilter(on && f.id !== "all" ? "all" : f.id)}
+                    className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-all duration-150 active:scale-[0.97] ${
+                      on
+                        ? "border-[#18181B] bg-[#18181B] text-white shadow-xs"
+                        : "border-[#E4E4E7] bg-white text-[#52525B] hover:border-[#D4D4D8] hover:bg-[#FAFAFA] hover:text-[#09090B]"
+                    }`}
+                  >
+                    <span
+                      className="flex [&>svg]:h-3.5 [&>svg]:w-3.5"
+                      style={{ color: on ? "#FFFFFF" : f.tone || "#71717A" }}
+                    >
+                      {f.icon}
+                    </span>
+                    {f.id === "all" ? "All" : f.label}
+                    <span
+                      className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                        on ? "bg-white/20 text-white" : n > 0 && f.tone ? "bg-[#FEF2F2] text-[#DC2626]" : "bg-[#F4F4F5] text-[#71717A]"
+                      }`}
+                    >
+                      {n}
+                    </span>
+                  </button>
+                );
+              })}
               <AnimatePresence>
                 {filtersActive && (
                   <motion.button
@@ -1274,36 +1440,45 @@ export default function ClientBoardPage() {
                     animate={{ opacity: 1, scale: 1 }}
                     exit={{ opacity: 0, scale: 0.8 }}
                     onClick={clearFilters}
-                    className="flex cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-sm font-semibold text-[#18181B] hover:bg-[#F4F4F5]"
+                    className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3 py-1.5 text-[13px] font-semibold text-[#18181B] hover:bg-[#F4F4F5] sm:text-sm"
                   >
-                    <X size={15} /> Clear filters
+                    <X size={15} /> Clear
                   </motion.button>
                 )}
               </AnimatePresence>
             </div>
 
-            <div className="ml-auto flex items-center gap-2">
+            <div className="hidden shrink-0 items-center gap-2 sm:ml-auto sm:flex">
               {view === "kanban" && (
                 <button
                   type="button"
                   onClick={() => setAddingCustomList((v) => !v)}
-                  className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-sm font-medium text-[#09090B] transition hover:bg-[#FAFAFA]"
+                  title="Add list"
+                  aria-label="Add list"
+                  className="flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-2.5 text-sm font-medium text-[#09090B] transition hover:bg-[#FAFAFA] sm:px-3"
                 >
                   <Plus size={15} />
-                  Add list
+                  <span className="hidden sm:inline">Add list</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setShowArchived((v) => !v)}
-                className={`flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition ${
+                title={showArchived ? "Hide archived" : "Show archived"}
+                aria-label={showArchived ? "Hide archived" : `Archived (${archivedCount})`}
+                className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium transition sm:px-3 ${
                   showArchived
                     ? "border-[#18181B] bg-[#F4F4F5] text-[#09090B]"
                     : "border-[#E4E4E7] bg-white text-[#52525B] hover:bg-[#FAFAFA]"
                 }`}
               >
                 <Archive size={16} />
-                {showArchived ? "Hide archived" : `Archived (${archivedCount})`}
+                <span className="hidden sm:inline">
+                  {showArchived ? "Hide archived" : `Archived (${archivedCount})`}
+                </span>
+                {!showArchived && archivedCount > 0 && (
+                  <span className="rounded bg-[#F4F4F5] px-1 text-[11px] tabular-nums sm:hidden">{archivedCount}</span>
+                )}
               </button>
             </div>
           </div>
@@ -1872,35 +2047,74 @@ export default function ClientBoardPage() {
 
           {/* =========================== VIEW: BOARD =========================== */}
           {view === "kanban" && (
-            <div className="space-y-8">
+            <div className="space-y-4 md:space-y-8">
               {/* Mobile column switcher */}
-              <div className="flex gap-2 overflow-x-auto pb-1 md:hidden">
-                {lists.map((listName) => {
-                  const count = visibleCards.filter((c) => c.list === listName).length;
-                  const active = activeMobileList === listName;
-                  const theme = listTheme(listName);
-                  return (
-                    <button
-                      key={listName}
-                      type="button"
-                      onClick={() => setMobileList(listName)}
-                      className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full border-2 px-3.5 py-1.5 text-sm font-semibold transition"
-                      style={
-                        active
-                          ? { background: theme.color, borderColor: theme.color, color: "white" }
-                          : { background: "white", borderColor: UI.line, color: UI.ink2 }
-                      }
-                    >
-                      {listName}
-                      <span className="text-xs opacity-80">{count}</span>
-                    </button>
-                  );
-                })}
+              <div className="sticky top-14 z-20 -mx-4 border-b border-[#E4E4E7] bg-[#FAFAFA]/95 backdrop-blur-md sm:-mx-6 md:hidden">
+                <div
+                  role="tablist"
+                  aria-label="Board columns"
+                  className="flex overflow-x-auto px-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden"
+                >
+                  {lists.map((listName) => {
+                    const count = visibleCards.filter((c) => c.list === listName).length;
+                    const active = activeMobileList === listName;
+                    const theme = listTheme(listName);
+                    return (
+                      <button
+                        key={listName}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={(e) => {
+                          setMobileList(listName);
+                          e.currentTarget.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+                        }}
+                        className="relative flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 py-3 text-[13.5px] font-semibold transition-colors"
+                        style={{ color: active ? UI.ink : UI.ink2 }}
+                      >
+                        <span className="h-2 w-2 rounded-full" style={{ background: theme.color }} />
+                        {listName}
+                        <span
+                          className="rounded-full px-1.5 text-[11px] tabular-nums"
+                          style={active ? { background: theme.soft, color: theme.text } : { background: "#F0F0F2", color: UI.ink2 }}
+                        >
+                          {count}
+                        </span>
+                        {active && (
+                          <motion.span
+                            layoutId="mobile-col-underline"
+                            className="absolute inset-x-2 -bottom-px h-[2.5px] rounded-full"
+                            style={{ background: theme.color }}
+                            transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Columns */}
               <LayoutGroup>
-                <div className="-mx-4 flex items-start gap-4 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6">
+                <div
+                  className="flex items-start gap-4 pb-4 md:-mx-6 md:overflow-x-auto md:px-6"
+                  onTouchStart={(e) => {
+                    const t = e.touches[0];
+                    swipeStart.current = { x: t.clientX, y: t.clientY };
+                  }}
+                  onTouchEnd={(e) => {
+                    const start = swipeStart.current;
+                    swipeStart.current = null;
+                    if (!start || window.innerWidth >= 768) return;
+                    const t = e.changedTouches[0];
+                    const dx = t.clientX - start.x;
+                    const dy = t.clientY - start.y;
+                    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+                    const i = lists.indexOf(activeMobileList);
+                    const next = lists[i + (dx < 0 ? 1 : -1)];
+                    if (next) setMobileList(next);
+                  }}
+                >
                   {lists.map((listName, colIdx) => {
                     const columnCards = visibleCards
                       .filter((c) => c.list === listName)
@@ -1928,19 +2142,21 @@ export default function ClientBoardPage() {
                         aria-label={`${listName} column`}
                         className={`${
                           activeMobileList === listName ? "flex" : "hidden md:flex"
-                        } group/col w-full min-w-0 shrink-0 flex-col rounded-xl transition-[background-color,box-shadow] duration-200 md:w-[300px] xl:w-auto xl:min-w-[240px] xl:flex-1`}
-                        style={{
-                          background: isDropTarget ? theme.soft : UI.column,
-                          boxShadow: isDropTarget ? `0 0 0 2px ${theme.color}` : undefined,
-                        }}
+                        } group/col w-full min-w-0 shrink-0 flex-col rounded-xl transition-[background-color,box-shadow] duration-200 md:w-[300px] md:[background:var(--col-bg)] xl:w-auto xl:min-w-[240px] xl:flex-1`}
+                        style={
+                          {
+                            "--col-bg": isDropTarget ? theme.soft : UI.column,
+                            boxShadow: isDropTarget ? `0 0 0 2px ${theme.color}` : undefined,
+                          } as CSSProperties
+                        }
                       >
                         <div
-                          className="h-1 rounded-t-xl"
+                          className="hidden h-1 rounded-t-xl md:block"
                           style={{ background: theme.color }}
                           aria-hidden
                         />
-                        {/* Column header */}
-                        <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-2">
+                        {/* Column header (phones use the tab bar above instead) */}
+                        <div className="hidden items-center justify-between gap-2 px-3 pt-3 pb-2 md:flex">
                           {renamingList === listName ? (
                             <form
                               onSubmit={(e) => handleRenameList(e, listName)}
@@ -2009,7 +2225,7 @@ export default function ClientBoardPage() {
                                 onDragEnd={handleDragEnd}
                                 title={`Drag onto another column to move all ${columnCards.length} issues`}
                                 aria-label={`Move all issues in ${listName}`}
-                                className="flex h-7 cursor-grab items-center gap-1 rounded-md px-1.5 text-xs font-semibold text-[#52525B] transition hover:bg-white active:cursor-grabbing"
+                                className="hidden h-7 cursor-grab items-center gap-1 rounded-md px-1.5 text-xs font-semibold text-[#52525B] transition hover:bg-white active:cursor-grabbing md:flex"
                               >
                                 <GripVertical size={15} />
                                 <span className="hidden 2xl:inline">Move all</span>
@@ -2069,7 +2285,7 @@ export default function ClientBoardPage() {
                         </AnimatePresence>
 
                         {/* Cards */}
-                        <div className="flex min-h-[72px] flex-1 flex-col gap-2 px-2 pb-1">
+                        <div className="flex min-h-[72px] flex-1 flex-col gap-2.5 pb-1 md:gap-2 md:px-2">
                           <AnimatePresence initial={false}>
                             {columnCards.map((card, cardIdx) => (
                               <BoardCardTile
@@ -2085,6 +2301,23 @@ export default function ClientBoardPage() {
                                 dropColor={theme.color}
                                 columnColor={theme.color}
                                 onOpen={() => setSelectedCardId(card.id)}
+                                footerAction={
+                                  (isAdmin || card.clientEditable !== false) && !card.archived ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setMoveSheetCardId(card.id);
+                                      }}
+                                      onKeyDown={(e) => e.stopPropagation()}
+                                      aria-label={`Move ${cardKeyMap.get(card.id) || "issue"} to another list`}
+                                      className="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E4E4E7] bg-[#FAFAFA] px-2 text-[11px] font-semibold text-[#52525B] transition active:scale-95 md:hidden"
+                                    >
+                                      <ArrowRightLeft size={12} />
+                                      Move
+                                    </button>
+                                  ) : undefined
+                                }
                                 onDragStart={(e) => handleCardDragStart(e, card.id)}
                                 onDragEnd={handleDragEnd}
                                 onDragOver={(e) => {
@@ -2106,14 +2339,21 @@ export default function ClientBoardPage() {
                             >
                               <Inbox size={22} className="text-[#B3B9C4]" />
                               <p className="mt-1.5 text-sm text-[#71717A]">
-                                {filtersActive ? "No matching issues" : "Drop issues here"}
+                                {filtersActive ? (
+                                  "No matching issues"
+                                ) : (
+                                  <>
+                                    <span className="md:hidden">No issues here yet</span>
+                                    <span className="hidden md:inline">Drop issues here</span>
+                                  </>
+                                )}
                               </p>
                             </motion.div>
                           )}
                         </div>
 
                         {/* Quick add */}
-                        <div className="p-2">
+                        <div className="py-2 md:p-2">
                           <AnimatePresence mode="wait" initial={false}>
                             {addingInList === listName ? (
                               <motion.form
@@ -2199,7 +2439,22 @@ export default function ClientBoardPage() {
               </LayoutGroup>
 
               {/* ===================== DASHBOARD BELOW BOARD ===================== */}
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              <button
+                type="button"
+                onClick={() => setMobileActivityOpen((v) => !v)}
+                aria-expanded={mobileActivityOpen}
+                className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-[#E4E4E7] bg-white px-4 py-3 text-left md:hidden"
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold text-[#09090B]">
+                  <Activity size={16} className="text-[#71717A]" />
+                  Activity & comments
+                </span>
+                <ChevronDown
+                  size={18}
+                  className={`text-[#71717A] transition-transform ${mobileActivityOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+              <div className={`${mobileActivityOpen ? "grid" : "hidden"} grid-cols-1 gap-5 md:grid lg:grid-cols-12`}>
                 {/* Activity */}
                 <Panel className="lg:col-span-7">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E4E7] pb-3">
@@ -2412,7 +2667,7 @@ export default function ClientBoardPage() {
               animate={{ opacity: 1, y: 0 }}
               className="grid grid-cols-1 gap-5 lg:grid-cols-12"
             >
-              <div className="max-h-[78vh] overflow-y-auto overscroll-contain rounded-xl border border-[#E4E4E7] bg-white p-2 shadow-sm lg:col-span-4" data-lenis-prevent>
+              <div className="rounded-xl border border-[#E4E4E7] bg-white p-2 shadow-sm lg:col-span-4 lg:max-h-[78vh] lg:overflow-y-auto lg:overscroll-contain" data-lenis-prevent>
                 <p className="px-2 pt-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
                   {openVisibleCards.length} {openVisibleCards.length === 1 ? "issue" : "issues"}
                 </p>
@@ -2427,7 +2682,11 @@ export default function ClientBoardPage() {
                         <button
                           key={c.id}
                           type="button"
-                          onClick={() => setActiveIssueId(c.id)}
+                          onClick={() => {
+                            setActiveIssueId(c.id);
+                            // Phones/tablets have no room for the side-by-side detail: open the issue panel.
+                            if (window.matchMedia("(max-width: 1023px)").matches) setSelectedCardId(c.id);
+                          }}
                           className={`relative w-full cursor-pointer rounded-lg p-3 text-left transition ${
                             isActive ? "" : "hover:bg-[#FAFAFA]"
                           }`}
@@ -2478,7 +2737,7 @@ export default function ClientBoardPage() {
                 )}
               </div>
 
-              <div className="rounded-xl border border-[#E4E4E7] bg-white p-5 shadow-sm lg:col-span-8">
+              <div className="hidden rounded-xl border border-[#E4E4E7] bg-white p-5 shadow-sm lg:col-span-8 lg:block">
                 {activeIssue ? (
                   <CardDetailPanel
                     key={activeIssue.id + activeIssue.updatedAt}
@@ -3186,9 +3445,87 @@ export default function ClientBoardPage() {
         )}
       </AnimatePresence>
 
+      {/* Mobile "move to" sheet */}
       <AnimatePresence>
-        {selectedCard && view !== "issues" && (
-          <>
+          {(() => {
+            const moving = moveSheetCardId ? board.cards.find((c) => c.id === moveSheetCardId) : null;
+            if (!moving) return null;
+            const close = () => setMoveSheetCardId(null);
+            return (
+              <div key="move-sheet" className="fixed inset-0 z-[70] md:hidden">
+                <motion.div
+                  className="absolute inset-0 bg-black/40"
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  onClick={close}
+                />
+                <motion.div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Move issue"
+                  initial={{ y: "100%" }}
+                  animate={{ y: 0 }}
+                  exit={{ y: "100%" }}
+                  transition={{ type: "spring", stiffness: 420, damping: 38 }}
+                  className="absolute inset-x-0 bottom-0 rounded-t-2xl bg-white pb-[max(env(safe-area-inset-bottom),12px)] shadow-2xl"
+                >
+                  <div className="mx-auto mt-2.5 h-1 w-10 rounded-full bg-[#E4E4E7]" />
+                  <div className="px-4 pb-2 pt-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
+                      Move {cardKeyMap.get(moving.id)}
+                    </p>
+                    <p className="mt-0.5 truncate text-[15px] font-semibold text-[#09090B]">{moving.title}</p>
+                  </div>
+                  <ul className="max-h-[50dvh] overflow-y-auto px-2 pb-2">
+                    {lists.map((listName) => {
+                      const theme = listTheme(listName);
+                      const current = moving.list === listName;
+                      const n = activeCards.filter((c) => c.list === listName).length;
+                      return (
+                        <li key={listName}>
+                          <button
+                            type="button"
+                            disabled={current}
+                            onClick={async () => {
+                              close();
+                              optimisticMoveCard(moving.id, listName);
+                              await mutateCard({ action: "move", cardId: moving.id, list: listName });
+                            }}
+                            className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[15px] transition ${
+                              current
+                                ? "cursor-default bg-[#F4F4F5] font-semibold text-[#09090B]"
+                                : "cursor-pointer font-medium text-[#27272A] active:bg-[#F4F4F5]"
+                            }`}
+                          >
+                            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: theme.color }} />
+                            <span className="flex-1">{listName}</span>
+                            <span className="text-xs tabular-nums text-[#A1A1AA]">{n}</span>
+                            {current && <Check size={16} className="text-[#09090B]" />}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="px-4 pt-1">
+                    <button
+                      type="button"
+                      onClick={close}
+                      className="h-11 w-full cursor-pointer rounded-xl border border-[#E4E4E7] text-[15px] font-medium text-[#52525B] active:bg-[#F4F4F5]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </motion.div>
+              </div>
+            );
+          })()}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {/* In the Issues view the detail sits beside the list on desktop; phones use this panel. */}
+        {selectedCard && (
+          <div className={view === "issues" ? "lg:hidden" : undefined}>
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -3230,7 +3567,7 @@ export default function ClientBoardPage() {
                 onMutate={mutateCard}
               />
             </motion.aside>
-          </>
+          </div>
         )}
       </AnimatePresence>
 

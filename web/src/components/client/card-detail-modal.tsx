@@ -17,6 +17,7 @@ import {
   Timer,
   Trash2,
   User as UserIcon,
+  UserX,
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -24,6 +25,7 @@ import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from "react"
 import { Avatar, PRIORITY, PriorityIcon, listTheme } from "@/components/client/board-ui";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
 import { buildTaskClaudePrompt } from "@/lib/claude-prompt";
+import { issueShareUrl } from "@/lib/client-links";
 import type { AssignableUser, BoardCard, CardComment } from "@/lib/client-storage";
 
 export interface CardDetailProps {
@@ -117,6 +119,19 @@ export function CardDetailPanel({
     (!card.createdByRole && card.history?.[0]?.actorRole === "client");
   const canDelete = userRole === "admin" || isClientCreated;
 
+  // Reporter who has since lost access to this board (unassigned by an admin or deactivated).
+  // assignableUsers is exactly the set of active people with access to this board.
+  const createdEntry = card.history?.find((h) => h.action === "created") ?? card.history?.[0];
+  const reporterId =
+    card.createdById ||
+    (createdEntry && createdEntry.actorName === card.createdBy ? createdEntry.actorId : undefined);
+  const reporterRole = card.createdByRole ?? createdEntry?.actorRole;
+  const reporterRemoved =
+    Boolean(reporterId) &&
+    reporterRole !== "admin" &&
+    assignableUsers.length > 0 &&
+    !assignableUsers.some((u) => u.id === reporterId);
+
   const [activityTab, setActivityTab] = useState<ActivityTab>(
     highlightCommentId ? "comments" : "all"
   );
@@ -133,19 +148,12 @@ export function CardDetailPanel({
   }, [highlightCommentId, activityTab]);
 
   async function copyShareLink(commentId?: string) {
-    const url = new URL(window.location.href);
-    url.searchParams.set("boardId", boardId);
-    url.searchParams.set("cardId", card.id);
-    if (commentId) {
-      url.searchParams.set("commentId", commentId);
-    } else {
-      url.searchParams.delete("commentId");
-    }
+    const link = issueShareUrl(boardId, card.id, commentId);
     try {
-      await navigator.clipboard.writeText(url.toString());
+      await navigator.clipboard.writeText(link);
     } catch {
       // Fallback for restricted clipboard contexts
-      window.prompt("Copy share link:", url.toString());
+      window.prompt("Copy share link:", link);
     }
     const key = commentId || "task";
     setCopiedKey(key);
@@ -948,9 +956,28 @@ export function CardDetailPanel({
               </DetailRow>
 
               <DetailRow label="Reporter">
-                <div className="flex items-center gap-2 px-2.5 py-1.5">
-                  <Avatar name={card.createdBy || "?"} size={24} />
-                  <span className="truncate text-sm font-medium text-[#172B4D]">{card.createdBy}</span>
+                <div
+                  className="flex min-w-0 items-center gap-2 px-2.5 py-1.5"
+                  title={reporterRemoved ? `${card.createdBy} no longer has access to this board` : undefined}
+                >
+                  <span className={reporterRemoved ? "opacity-60 grayscale" : undefined}>
+                    <Avatar name={card.createdBy || "?"} size={24} />
+                  </span>
+                  <div className="min-w-0 leading-tight">
+                    <span
+                      className={`block truncate text-sm font-medium ${
+                        reporterRemoved ? "text-[#626F86]" : "text-[#172B4D]"
+                      }`}
+                    >
+                      {card.createdBy}
+                    </span>
+                    {reporterRemoved && (
+                      <span className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#8590A2]">
+                        <UserX size={11} aria-hidden />
+                        No longer on this board
+                      </span>
+                    )}
+                  </div>
                 </div>
               </DetailRow>
 

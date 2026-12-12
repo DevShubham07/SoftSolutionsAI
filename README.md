@@ -41,7 +41,6 @@ Configure these in `web/.env.local` (for local dev) and in **Vercel Project Sett
 - `MONGODB_URI`, `MONGODB_DB`, `AUTH_SECRET` — Required database & session signing config
 - `APP_URL` — Public HTTPS URL of the site (used for **Open issue** links in notifications)
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` — Optional Telegram notifications
-- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` — Optional SMTP email notifications
 
 ## Production Deployment & Handover
 

@@ -220,19 +220,19 @@ export function AdminTeamView({
 
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4E4E7] bg-white p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="relative flex items-center">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <label className="relative flex w-full items-center sm:w-auto">
             <Search size={14} className="pointer-events-none absolute left-3 text-[#71717A]" />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter users by name or email…"
-              className="h-9 w-64 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-8 pr-3 text-[13px] text-[#09090B] outline-none transition focus:border-[#18181B] focus:bg-white"
+              className="h-9 w-full sm:w-64 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-8 pr-3 text-[13px] text-[#09090B] outline-none transition focus:border-[#18181B] focus:bg-white"
             />
           </label>
 
-          <div className="inline-flex rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] p-0.5 text-xs font-medium">
+          <div className="flex w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] p-0.5 text-xs font-medium sm:inline-flex sm:w-auto">
             {(
               [
                 { id: "all", label: `All (${users.length})` },
@@ -244,7 +244,7 @@ export function AdminTeamView({
                 key={f.id}
                 type="button"
                 onClick={() => setRoleFilter(f.id)}
-                className={`cursor-pointer rounded-md px-2.5 py-1 transition ${
+                className={`flex-1 cursor-pointer rounded-md px-2.5 py-1 transition sm:flex-none ${
                   roleFilter === f.id
                     ? "bg-white font-semibold text-[#09090B] shadow-2xs"
                     : "text-[#71717A] hover:text-[#09090B]"
@@ -259,15 +259,96 @@ export function AdminTeamView({
         <button
           type="button"
           onClick={openCreate}
-          className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#18181B] px-3.5 text-[13px] font-medium text-white transition-all duration-150 hover:-translate-y-0.5 hover:bg-[#27272A] hover:shadow-xs active:scale-[0.98]"
+          className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 sm:w-auto rounded-lg bg-[#18181B] px-3.5 text-[13px] font-medium text-white transition-all duration-150 hover:-translate-y-0.5 hover:bg-[#27272A] hover:shadow-xs active:scale-[0.98]"
         >
           <UserPlus size={14} />
           Create user
         </button>
       </div>
 
-      {/* Users table */}
-      <div className="overflow-x-auto rounded-xl border border-[#E4E4E7] bg-white">
+      {/* Users — stacked cards on mobile */}
+      <div className="overflow-hidden rounded-xl border border-[#E4E4E7] bg-white md:hidden">
+        {filteredUsers.length === 0 ? (
+          <p className="px-4 py-10 text-center text-xs text-[#71717A]">No matching users found.</p>
+        ) : (
+          <ul className="divide-y divide-[#F4F4F5]">
+            {filteredUsers.map((u) => {
+              const userBoards = Array.from(
+                new Set([...(u.boardIds || []), ...(u.boardId ? [u.boardId] : [])])
+              );
+              const isActive = u.active !== false;
+              return (
+                <li key={u.id}>
+                  <button
+                    type="button"
+                    onClick={() => openEdit(u)}
+                    className="flex w-full cursor-pointer items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-[#FAFAFA] active:bg-[#F4F4F5]"
+                  >
+                    <Avatar name={u.name} size={36} />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="flex items-center gap-1.5 text-[14px] font-medium text-[#09090B]">
+                            <span className="truncate">{u.name}</span>
+                            {u.id === currentUserId && (
+                              <span className="shrink-0 rounded bg-[#F4F4F5] px-1.5 py-0.5 text-[10px] font-semibold text-[#52525B]">
+                                You
+                              </span>
+                            )}
+                          </p>
+                          <p className="truncate text-xs text-[#71717A]">{u.email}</p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            u.role === "admin"
+                              ? "bg-[#18181B] text-white"
+                              : "border border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B]"
+                          }`}
+                        >
+                          {u.role === "admin" ? "Admin" : "Client"}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            isActive ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isActive ? "bg-emerald-600" : "bg-rose-600"
+                            }`}
+                          />
+                          {isActive ? "Active" : "Disabled"}
+                        </span>
+                        {u.role === "admin" ? (
+                          <span className="text-[11px] font-medium text-[#71717A]">All boards</span>
+                        ) : userBoards.length === 0 ? (
+                          <span className="text-[11px] text-amber-700">No boards assigned</span>
+                        ) : (
+                          userBoards.map((bid) => (
+                            <span
+                              key={bid}
+                              className="inline-flex max-w-[10rem] items-center truncate rounded-md border border-[#E4E4E7] bg-[#FAFAFA] px-2 py-0.5 text-[11px] font-medium text-[#09090B]"
+                            >
+                              {boardNameMap.get(bid) || bid}
+                            </span>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                    <Edit3 size={14} className="mt-1 shrink-0 self-center text-[#A1A1AA]" aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {/* Users table — tablet and up */}
+      <div className="hidden overflow-x-auto rounded-xl border border-[#E4E4E7] bg-white md:block">
         <table className="w-full text-left">
           <thead className="border-b border-[#E4E4E7] bg-[#FAFAFA] text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
             <tr>

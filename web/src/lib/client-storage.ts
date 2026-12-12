@@ -57,6 +57,8 @@ export interface BoardCard {
   clientEditable?: boolean;
   archived: boolean;
   createdBy: string;
+  /** User id of the reporter. Older cards lack it; fall back to the "created" history entry. */
+  createdById?: string;
   createdByRole?: "admin" | "client";
   createdAt: string;
   updatedAt: string;
@@ -127,11 +129,30 @@ export interface StoredUser {
 }
 
 export interface NotificationPrefs {
-  email: boolean;
   telegram: boolean;
 }
 
-export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = { email: true, telegram: true };
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = { telegram: true };
+
+/** One entry in a user's in-app notification feed (the bell). */
+export interface InAppNotification {
+  id: string;
+  userId: string;
+  kind: "created" | "assigned" | "moved" | "comment" | "test";
+  boardId: string | null;
+  cardId: string | null;
+  commentId: string | null;
+  issueKey: string | null;
+  cardTitle: string | null;
+  boardName: string | null;
+  headline: string;
+  quote: string | null;
+  actorName: string | null;
+  createdAt: string;
+  read: boolean;
+  /** Mongo TTL index removes old entries automatically. */
+  expiresAt: Date;
+}
 
 export interface AssignableUser {
   id: string;
@@ -152,6 +173,12 @@ async function ensureIndexes(db: Db): Promise<void> {
       await db.collection<BoardInvite>("board_invites").createIndex({ boardId: 1 });
       await db.collection<ApiTokenRecord>("api_tokens").createIndex({ tokenHash: 1 }, { unique: true });
       await db.collection<ApiTokenRecord>("api_tokens").createIndex({ userId: 1 });
+      await db
+        .collection<InAppNotification>("notifications")
+        .createIndex({ userId: 1, createdAt: -1 });
+      await db
+        .collection<InAppNotification>("notifications")
+        .createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     })().catch((err) => {
       indexesPromise = null;
       throw err;
@@ -165,6 +192,7 @@ async function getCollections(): Promise<{
   boards: Collection<BoardData>;
   invites: Collection<BoardInvite>;
   apiTokens: Collection<ApiTokenRecord>;
+  notifications: Collection<InAppNotification>;
 }> {
   const db = await getDb();
   await ensureIndexes(db);
@@ -173,6 +201,7 @@ async function getCollections(): Promise<{
     boards: db.collection<BoardData>("boards"),
     invites: db.collection<BoardInvite>("board_invites"),
     apiTokens: db.collection<ApiTokenRecord>("api_tokens"),
+    notifications: db.collection<InAppNotification>("notifications"),
   };
 }
 
@@ -369,6 +398,46 @@ export async function unlinkTelegramChat(chatId: string): Promise<number> {
     { $unset: { telegramChatId: "", telegramUsername: "" } }
   );
   return res.modifiedCount;
+}
+
+// ---------------------------------------------------------------------------
+// In-app notification feed
+// ---------------------------------------------------------------------------
+
+export async function insertInAppNotifications(items: InAppNotification[]): Promise<void> {
+  if (items.length === 0) return;
+  const { notifications } = await getCollections();
+  await notifications.insertMany(items);
+}
+
+export async function listInAppNotifications(
+  userId: string,
+  limit = 30
+): Promise<{ items: Omit<InAppNotification, "expiresAt" | "userId">[]; unread: number }> {
+  const { notifications } = await getCollections();
+  const [items, unread] = await Promise.all([
+    notifications
+      .find({ userId }, { projection: { _id: 0, expiresAt: 0, userId: 0 } })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .toArray(),
+    notifications.countDocuments({ userId, read: false }),
+  ]);
+  return { items, unread };
+}
+
+/** Marks the given notifications (or all of them when ids is null) as read. */
+export async function markInAppNotificationsRead(userId: string, ids: string[] | null): Promise<void> {
+  const { notifications } = await getCollections();
+  const filter = ids ? { userId, read: false, id: { $in: ids } } : { userId, read: false };
+  await notifications.updateMany(filter, { $set: { read: true } });
+}
+
+/** Deletes the given notifications, or every already-read one when ids is "read". */
+export async function deleteInAppNotifications(userId: string, ids: string[] | "read"): Promise<void> {
+  const { notifications } = await getCollections();
+  const filter = ids === "read" ? { userId, read: true } : { userId, id: { $in: ids } };
+  await notifications.deleteMany(filter);
 }
 
 // ---------------------------------------------------------------------------
