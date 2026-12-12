@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Code2, Copy, ExternalLink, KeyRound, Monitor } from "lucide-react";
+import { ReactNode, useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, Code2, Copy, ExternalLink, Plug } from "lucide-react";
 import { ClaudeLogo } from "@/components/client/claude-logo";
 import {
-  CLAUDE_APP_URI,
   buildClaudeChatUrl,
   buildClaudeCodeUrl,
 } from "@/lib/claude-prompt";
@@ -33,21 +32,19 @@ export function OpenInClaudeMenu({
         setOpen(false);
       }
     };
+    // Capture phase + preventDefault so a surrounding panel doesn't also close on this Escape.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setOpen(false);
     };
     document.addEventListener("mousedown", onDocClick);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDocClick);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
-
-  function openClaudeApp() {
-    window.location.href = CLAUDE_APP_URI;
-    setOpen(false);
-  }
 
   function openClaudeCode() {
     const prompt = getPrompt();
@@ -66,7 +63,7 @@ export function OpenInClaudeMenu({
     await navigator.clipboard?.writeText(prompt).catch(() => null);
     setCopiedState("md");
     setTimeout(() => setCopiedState(null), 2000);
-    setOpen(false);
+    setTimeout(() => setOpen(false), 600);
   }
 
   return (
@@ -87,83 +84,96 @@ export function OpenInClaudeMenu({
       </button>
 
       {open && (
-        <div className="fixed inset-x-3 top-[3.75rem] z-50 rounded-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1.5 sm:w-68 border border-[#E4E4E7] bg-white p-1.5 shadow-lg">
-          <button
-            type="button"
-            onClick={openClaudeApp}
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#09090B] transition hover:bg-[#F4F4F5]"
-          >
-            <Monitor size={14} className="shrink-0 text-[#D97757]" />
-            <div className="min-w-0 flex-1">
-              <p>Claude Desktop App</p>
-              <p className="text-[11px] font-normal text-[#71717A]">Launches app (use MCP to fetch task)</p>
-            </div>
-            <ExternalLink size={12} className="shrink-0 text-[#A1A1AA]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={openClaudeCode}
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#09090B] transition hover:bg-[#F4F4F5]"
-          >
-            <Code2 size={14} className="shrink-0 text-[#52525B]" />
-            <div className="min-w-0 flex-1">
-              <p>Claude Code (Web)</p>
-              <p className="text-[11px] font-normal text-[#71717A]">Prefills prompt on claude.ai/code</p>
-            </div>
-            <ExternalLink size={12} className="shrink-0 text-[#A1A1AA]" />
-          </button>
-
-          <button
-            type="button"
+        <div
+          role="menu"
+          className="fixed inset-x-3 top-[3.75rem] z-50 rounded-xl border border-[#E4E4E7] bg-white p-1 shadow-[0_12px_32px_-8px_rgba(16,24,40,0.18)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1.5 sm:w-64"
+        >
+          <MenuItem
+            icon={<ClaudeLogo size={15} className="shrink-0" />}
+            title="Ask Claude"
+            hint="New chat with this context"
+            external
             onClick={openClaudeChat}
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#09090B] transition hover:bg-[#F4F4F5]"
-          >
-            <ClaudeLogo size={14} className="shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p>Claude.ai (Web)</p>
-              <p className="text-[11px] font-normal text-[#71717A]">Opens claude.ai/new?q=…</p>
-            </div>
-            <ExternalLink size={12} className="shrink-0 text-[#A1A1AA]" />
-          </button>
-
-          <button
-            type="button"
+          />
+          <MenuItem
+            icon={
+              copiedState === "md" ? (
+                <Check size={15} className="shrink-0 text-[#16A34A]" />
+              ) : (
+                <Copy size={15} className="shrink-0 text-[#71717A]" />
+              )
+            }
+            title={copiedState === "md" ? "Copied" : "Copy context"}
+            hint="Paste into any Claude app"
             onClick={() => void copyMarkdownOnly()}
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#09090B] transition hover:bg-[#F4F4F5]"
-          >
-            {copiedState === "md" ? (
-              <Check size={14} className="shrink-0 text-emerald-600" />
-            ) : (
-              <Copy size={14} className="shrink-0 text-[#52525B]" />
-            )}
-            <div className="min-w-0 flex-1">
-              <p>Copy prompt context</p>
-              <p className="text-[11px] font-normal text-[#71717A]">Markdown summary to clipboard</p>
-            </div>
-          </button>
+          />
+          {/* Claude Code only makes sense with a repository to work in. */}
+          {HAS_CODE_REPO && (
+            <MenuItem
+              icon={<Code2 size={15} className="shrink-0 text-[#71717A]" />}
+              title="Open in Claude Code"
+              hint="Work on it in the project repo"
+              external
+              onClick={openClaudeCode}
+            />
+          )}
 
           {onOpenMcp && (
             <>
-              <div className="my-1 border-t border-[#F4F4F5]" />
-              <button
-                type="button"
+              <div className="mx-1.5 my-1 border-t border-[#F1F1F4]" />
+              <MenuItem
+                icon={<Plug size={15} className="shrink-0 text-[#D97757]" />}
+                title="Connect Claude"
+                hint="Let Claude read and update issues"
                 onClick={() => {
                   setOpen(false);
                   onOpenMcp();
                 }}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#09090B] transition hover:bg-[#F4F4F5]"
-              >
-                <KeyRound size={14} className="shrink-0 text-[#D97757]" />
-                <div className="min-w-0 flex-1">
-                  <p>Connect MCP (API Token)</p>
-                  <p className="text-[11px] font-normal text-[#71717A]">Setup Claude Desktop &amp; CLI tools</p>
-                </div>
-              </button>
+              />
             </>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+const HAS_CODE_REPO = Boolean(process.env.NEXT_PUBLIC_CLAUDE_REPO?.trim());
+
+function MenuItem({
+  icon,
+  title,
+  hint,
+  external,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  hint: string;
+  external?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className="group flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors duration-150 hover:bg-[#F4F4F5]"
+    >
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#EDEDF0] bg-white">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[13px] font-medium text-[#18181B]">{title}</span>
+        <span className="block truncate text-[11.5px] text-[#71717A]">{hint}</span>
+      </span>
+      {external && (
+        <ExternalLink
+          size={12}
+          className="shrink-0 text-[#C4C4CC] transition-colors group-hover:text-[#71717A]"
+          aria-hidden
+        />
+      )}
+    </button>
   );
 }

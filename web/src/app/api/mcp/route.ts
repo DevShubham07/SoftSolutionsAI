@@ -2,11 +2,13 @@ import crypto from "crypto";
 import { NextResponse } from "next/server";
 import {
   BoardCard,
+  BoardData,
   DEFAULT_LISTS,
   StoredUser,
   findUserByApiTokenHash,
   getBoard,
   listUserBoards,
+  listUserBoardsFull,
   updateBoardWithRetry,
   userCanAccessBoard,
 } from "@/lib/client-storage";
@@ -34,7 +36,47 @@ function toolResult(data: unknown, isError = false) {
   };
 }
 
+/** Same rule as the web app: first 4 letters/digits of the boardId + position on the board (e.g. SOFT-2). */
+function keyPrefix(boardId: string): string {
+  return boardId.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase() || "TASK";
+}
+
+function cardKey(board: BoardData, cardId: string): string {
+  const idx = (board.cards || []).findIndex((c) => c.id === cardId);
+  return idx === -1 ? keyPrefix(board.boardId) : `${keyPrefix(board.boardId)}-${idx + 1}`;
+}
+
+/** Finds a task by its issue key (e.g. "SOFT-2") across the boards the user can open. */
+async function findCardByKey(
+  sessionLike: { userId: string; role: "admin" | "client"; boardId: string | null },
+  rawKey: string
+): Promise<{ boardId: string; cardId: string } | null> {
+  const m = rawKey.trim().toUpperCase().match(/^([A-Z0-9]+)-(\d+)$/);
+  if (!m) return null;
+  const [, prefix, num] = m;
+  const boards = await listUserBoardsFull(sessionLike);
+  for (const b of boards) {
+    if (keyPrefix(b.boardId) !== prefix) continue;
+    const card = (b.cards || [])[Number(num) - 1];
+    if (card) return { boardId: b.boardId, cardId: card.id };
+  }
+  return null;
+}
+
+const SERVER_INSTRUCTIONS = [
+  "SoftSolutionsAI is the team's issue tracker: client boards with issues (tasks), comments and status columns.",
+  "For questions about overall progress, workload, deadlines or 'the dashboard', call get_dashboard first.",
+  "Issues are referred to by keys like SOFT-2; pass them as `key` to get_task, move_task and add_comment.",
+  "Ask the user before moving an issue or posting a comment, unless they already told you to.",
+].join(" ");
+
 const MCP_TOOLS = [
+  {
+    name: "get_dashboard",
+    description:
+      "Live overview of every active board: open/done/overdue counts per board, plus overdue, due-this-week, unassigned and recently updated issues. Use this for any question about the whole dashboard or overall status.",
+    inputSchema: { type: "object", properties: {} },
+  },
   {
     name: "list_boards",
     description: "List all SoftSolutionsAI project boards accessible to the authenticated user.",
@@ -57,14 +99,14 @@ const MCP_TOOLS = [
   },
   {
     name: "get_task",
-    description: "Get full details, comments, and history for a specific task/card.",
+    description: "Get full details, comments, and history for a task. Pass its issue key (e.g. SOFT-2) or boardId + cardId.",
     inputSchema: {
       type: "object",
       properties: {
+        key: { type: "string", description: "Issue key shown in the app, e.g. SOFT-2." },
         boardId: { type: "string", description: "Board ID containing the task." },
         cardId: { type: "string", description: "Card/task ID." },
       },
-      required: ["cardId"],
     },
   },
   {
@@ -89,11 +131,12 @@ const MCP_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
+        key: { type: "string", description: "Issue key, e.g. SOFT-2 (instead of boardId + cardId)." },
         boardId: { type: "string", description: "Board ID." },
         cardId: { type: "string", description: "Card/task ID." },
         targetList: { type: "string", description: "Destination list name." },
       },
-      required: ["cardId", "targetList"],
+      required: ["targetList"],
     },
   },
   {
@@ -102,11 +145,12 @@ const MCP_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
+        key: { type: "string", description: "Issue key, e.g. SOFT-2 (instead of boardId + cardId)." },
         boardId: { type: "string", description: "Board ID." },
         cardId: { type: "string", description: "Card/task ID." },
         body: { type: "string", description: "Comment text." },
       },
-      required: ["cardId", "body"],
+      required: ["body"],
     },
   },
 ];
@@ -126,7 +170,7 @@ async function authenticateBearer(request: Request): Promise<StoredUser | null> 
 async function resolveTargetBoardId(user: StoredUser, requested?: unknown): Promise<string | null> {
   const reqId = typeof requested === "string" ? requested.trim() : "";
   if (reqId) return reqId;
-  if (user.boardId) return user.boardId;
+  if (user.boardId && !(await getBoard(user.boardId))?.archived) return user.boardId;
   const boards = await listUserBoards({ userId: user.id, role: user.role, boardId: user.boardId });
   return boards[0]?.boardId || null;
 }
@@ -144,12 +188,26 @@ async function executeTool(
     return toolResult({ boards });
   }
 
+  if (name === "get_dashboard") {
+    return toolResult(await buildDashboard(sessionLike, origin));
+  }
+
+  // Let Claude use the key people see in the app ("SOFT-2") instead of internal ids.
+  if (typeof args.key === "string" && args.key.trim() && !args.cardId) {
+    const found = await findCardByKey(sessionLike, args.key);
+    if (!found) return toolResult(`No issue with key '${args.key}' on your boards.`, true);
+    args = { ...args, boardId: found.boardId, cardId: found.cardId };
+  }
+
   const boardId = await resolveTargetBoardId(user, args.boardId);
   if (!boardId) {
     return toolResult("No accessible board found.", true);
   }
   if (!(await userCanAccessBoard(sessionLike, boardId))) {
     return toolResult(`Access denied for board '${boardId}'.`, true);
+  }
+  if ((await getBoard(boardId))?.archived) {
+    return toolResult(`Board '${boardId}' is archived. An admin must restore it first.`, true);
   }
 
   if (name === "get_board") {
@@ -165,6 +223,7 @@ async function executeTool(
       .filter((c) => (!listFilter ? true : c.list.toLowerCase() === listFilter))
       .filter((c) => (!onlyOverdue ? true : Boolean(c.dueDate && c.dueDate < today)))
       .map((c) => ({
+        key: cardKey(board, c.id),
         id: c.id,
         title: c.title,
         list: c.list,
@@ -193,6 +252,7 @@ async function executeTool(
     const card = (board.cards || []).find((c) => c.id === cardId);
     if (!card) return toolResult(`Task '${cardId}' not found on board '${boardId}'.`, true);
     return toolResult({
+      key: cardKey(board, card.id),
       boardId: board.boardId,
       boardName: board.clientName,
       url: `${origin}/client/board?boardId=${encodeURIComponent(board.boardId)}&cardId=${encodeURIComponent(card.id)}`,
@@ -423,6 +483,7 @@ export async function POST(request: Request) {
       protocolVersion: "2025-03-26",
       capabilities: { tools: {} },
       serverInfo: { name: "softsolutionsai-mcp", version: "1.0.0" },
+      instructions: SERVER_INSTRUCTIONS,
     });
   }
 
@@ -444,4 +505,97 @@ export async function POST(request: Request) {
   }
 
   return rpcErr(id, -32601, `Method not found: ${method || ""}`);
+}
+
+async function buildDashboard(
+  sessionLike: { userId: string; role: "admin" | "client"; boardId: string | null },
+  origin: string
+) {
+  const boards = await listUserBoardsFull(sessionLike);
+  const today = new Date().toISOString().slice(0, 10);
+  const weekAhead = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString();
+
+  type Item = {
+    key: string;
+    title: string;
+    board: string;
+    status: string;
+    priority: string;
+    assignee: string | null;
+    dueDate: string | null;
+    updatedAt: string;
+    url: string;
+  };
+  const overdue: Item[] = [];
+  const dueThisWeek: Item[] = [];
+  const unassigned: Item[] = [];
+  const recentlyUpdated: Item[] = [];
+
+  const boardSummaries = boards.map((b) => {
+    const lists = Array.isArray(b.lists) && b.lists.length > 0 ? b.lists : [...DEFAULT_LISTS];
+    const doneList = lists.find((l) => l.toLowerCase() === "done") || "Done";
+    const active = (b.cards || []).filter((c) => !c.archived);
+    const byStatus: Record<string, number> = {};
+    for (const l of lists) byStatus[l] = 0;
+    let overdueCount = 0;
+
+    for (const c of active) {
+      byStatus[c.list] = (byStatus[c.list] || 0) + 1;
+      const done = c.list === doneList;
+      const item: Item = {
+        key: cardKey(b, c.id),
+        title: c.title,
+        board: b.clientName,
+        status: c.list,
+        priority: c.priority || "Medium",
+        assignee: c.assignee?.name || null,
+        dueDate: c.dueDate,
+        updatedAt: c.updatedAt,
+        url: `${origin}/client/admin?boardId=${encodeURIComponent(b.boardId)}&cardId=${encodeURIComponent(c.id)}`,
+      };
+      if (!done && c.dueDate && c.dueDate < today) {
+        overdue.push(item);
+        overdueCount++;
+      } else if (!done && c.dueDate && c.dueDate <= weekAhead) {
+        dueThisWeek.push(item);
+      }
+      if (!done && !c.assignee) unassigned.push(item);
+      if (c.updatedAt >= weekAgo) recentlyUpdated.push(item);
+    }
+
+    const done = byStatus[doneList] || 0;
+    return {
+      board: b.clientName,
+      boardId: b.boardId,
+      issues: active.length,
+      done,
+      open: active.length - done,
+      overdue: overdueCount,
+      percentDone: active.length ? Math.round((done / active.length) * 100) : 0,
+      byStatus,
+    };
+  });
+
+  const byDue = (a: Item, b: Item) => String(a.dueDate).localeCompare(String(b.dueDate));
+  const totalIssues = boardSummaries.reduce((n, b) => n + b.issues, 0);
+  const totalDone = boardSummaries.reduce((n, b) => n + b.done, 0);
+
+  return {
+    today,
+    totals: {
+      boards: boards.length,
+      issues: totalIssues,
+      open: totalIssues - totalDone,
+      done: totalDone,
+      overdue: overdue.length,
+      dueThisWeek: dueThisWeek.length,
+      unassigned: unassigned.length,
+    },
+    boards: boardSummaries,
+    overdue: overdue.sort(byDue),
+    dueThisWeek: dueThisWeek.sort(byDue),
+    unassigned: unassigned.slice(0, 25),
+    recentlyUpdated: recentlyUpdated.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 15),
+  };
 }

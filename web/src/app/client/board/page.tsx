@@ -10,7 +10,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronsUpDown,
   Clock,
   GripVertical,
   History,
@@ -74,6 +73,7 @@ import { NotificationsMenu } from "@/components/client/notifications-menu";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { DescriptionEditor } from "@/components/client/description-editor";
 import { loginHrefForCurrentPage } from "@/lib/client-links";
 import { buildBoardClaudePrompt } from "@/lib/claude-prompt";
 import { AdminNav, boardHref } from "@/components/client/admin-nav";
@@ -137,6 +137,8 @@ export default function ClientBoardPage() {
   const [saving, setSaving] = useState(false);
 
   const [view, setView] = useState<BoardView>("dashboard");
+  // Clients with several boards see all of them together on the Board view unless they pick one.
+  const [boardScope, setBoardScope] = useState<"all" | "board">("all");
   const [nowDate, setNowDate] = useState<Date | null>(null);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string[]>([]);
@@ -196,6 +198,7 @@ export default function ClientBoardPage() {
   const [newBoardName, setNewBoardName] = useState("");
   const [boardCreateBusy, setBoardCreateBusy] = useState(false);
   const urlReadyRef = useRef(false);
+  const lastPushRef = useRef(0);
 
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [dragSourceList, setDragSourceList] = useState<string | null>(null);
@@ -207,6 +210,7 @@ export default function ClientBoardPage() {
     | "completed"
     | "overdue"
     | `status:${string}`
+    | `board:${string}`
     | `priority:${"Urgent" | "High" | "Medium" | "Low"}`
     | null
   >(null);
@@ -260,12 +264,14 @@ export default function ClientBoardPage() {
     const initialCard = params.get("cardId");
     const initialComment = params.get("commentId");
     const initialCreate = params.get("create") === "1";
+    const initialScope = params.get("scope");
     if (initialCreate) {
       // One-shot: don't reopen the form on refresh.
       params.delete("create");
       window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
     }
     void (async () => {
+      if (initialScope === "board") setBoardScope("board");
       if (initialView && ["dashboard", "kanban", "issues", "summary"].includes(initialView)) {
         setView(initialView);
       } else if (initialBoard) {
@@ -292,11 +298,71 @@ export default function ClientBoardPage() {
     const params = new URLSearchParams(window.location.search);
     params.set("boardId", data.board.boardId);
     params.set("view", view);
+    if (boardScope === "board") params.set("scope", "board");
+    else params.delete("scope");
     if (selectedCardId) params.set("cardId", selectedCardId);
     else params.delete("cardId");
     const nextUrl = `${window.location.pathname}?${params.toString()}`;
-    window.history.replaceState(null, "", nextUrl);
-  }, [data?.board?.boardId, view, selectedCardId]);
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    const isClient = data.user.role !== "admin";
+
+    // Clients: put a "floor" entry under the first page. Back from the first page lands on it,
+    // and the popstate handler below turns that into "stay on the Dashboard" instead of
+    // leaving the portal for the sign-in page. Skipped when already set up (refresh, Strict Mode).
+    const st = window.history.state as { portal?: string } | null;
+    if (isClient && !st?.portal) {
+      window.history.replaceState({ ...(st || {}), portal: "floor" }, "", currentUrl);
+      window.history.pushState({ portal: "entry" }, "", nextUrl);
+      lastPushRef.current = Date.now();
+      return;
+    }
+    if (nextUrl === currentUrl) return;
+    // Each page change inside the portal is its own Back step. Changes within a moment of the
+    // last one (e.g. a board loading, then its issue opening) are folded into that step.
+    if (Date.now() - lastPushRef.current < 400) {
+      window.history.replaceState(window.history.state, "", nextUrl);
+    } else {
+      window.history.pushState({ portal: "entry" }, "", nextUrl);
+    }
+    lastPushRef.current = Date.now();
+  }, [data?.board?.boardId, data?.user.role, view, selectedCardId, boardScope]);
+
+  // Browser Back/Forward: show the page the URL now names.
+  const currentBoardIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    currentBoardIdRef.current = data?.board?.boardId || null;
+  }, [data?.board?.boardId]);
+  useEffect(() => {
+    const onPop = (e: PopStateEvent) => {
+      const params = new URLSearchParams(window.location.search);
+      const state = e.state as { portal?: string } | null;
+      if (state?.portal === "floor") {
+        // Reached the bottom of the portal's history: stay, on the Dashboard.
+        params.set("view", "dashboard");
+        params.delete("cardId");
+        params.delete("commentId");
+        window.history.pushState({ portal: "entry" }, "", `${window.location.pathname}?${params.toString()}`);
+        lastPushRef.current = Date.now();
+        setView("dashboard");
+        setSelectedCardId(null);
+        setHighlightCommentId(null);
+        return;
+      }
+      lastPushRef.current = Date.now(); // the URL is already right: don't push for the state below
+      const nextView = params.get("view") as BoardView | null;
+      if (nextView && ["dashboard", "kanban", "issues", "summary"].includes(nextView)) setView(nextView);
+      setBoardScope(params.get("scope") === "board" ? "board" : "all");
+      const cardId = params.get("cardId");
+      setSelectedCardId(cardId);
+      if (cardId) setActiveIssueId(cardId);
+      setHighlightCommentId(params.get("commentId"));
+      const boardId = params.get("boardId");
+      if (boardId && boardId !== currentBoardIdRef.current) void loadBoard(boardId);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [loadBoard]);
+
 
   useEffect(() => {
     if (!boardMenuOpen) return;
@@ -382,6 +448,33 @@ export default function ClientBoardPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  /** The board a card lives on, from the client's full board list (null for admins / unknown cards). */
+  function ownerBoard(cardId: string | null | undefined) {
+    if (!cardId || !data?.allBoards) return null;
+    return data.allBoards.find((b) => b.cards.some((c) => c.id === cardId)) || null;
+  }
+
+  /** Opens a card. In the combined view its board may not be loaded yet: load it first so the
+   *  issue panel gets that board's lists and people. The view stays combined. */
+  function openCard(cardId: string) {
+    const owner = ownerBoard(cardId);
+    if (owner && data?.board && owner.boardId !== data.board.boardId) {
+      void loadBoard(owner.boardId).then(() => setSelectedCardId(cardId));
+      return;
+    }
+    setSelectedCardId(cardId);
+  }
+
+  /** In the combined view a card can only move to a list its own board has. */
+  function canMoveTo(cardId: string, listName: string) {
+    const owner = ownerBoard(cardId);
+    if (!owner) return true;
+    const ownerLists: string[] = owner.lists.length ? owner.lists : [...DEFAULT_LISTS];
+    if (ownerLists.includes(listName)) return true;
+    setErrorMsg(`"${owner.clientName}" doesn't have a "${listName}" list.`);
+    return false;
+  }
+
   async function mutateCard(payload: Record<string, unknown>) {
     if (!data?.board) return;
     setSaving(true);
@@ -392,7 +485,8 @@ export default function ClientBoardPage() {
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
         body: JSON.stringify({
-          boardId: data.board.boardId,
+          // A card from another board (combined view) is saved on its own board.
+          boardId: ownerBoard(payload.cardId as string | undefined)?.boardId || data.board.boardId,
           ...payload,
         }),
       });
@@ -498,11 +592,9 @@ export default function ClientBoardPage() {
   }
 
   function optimisticMoveCard(cardId: string, targetList: string, targetPosition?: number) {
-    setData((prev) => {
-      if (!prev?.board) return prev;
-      const cards = [...prev.board.cards];
+    const moveIn = (cards: BoardCard[]) => {
       const moving = cards.find((c) => c.id === cardId);
-      if (!moving) return prev;
+      if (!moving) return cards;
       const without = cards.filter((c) => c.id !== cardId);
       const targetItems = without
         .filter((c) => c.list === targetList && !c.archived)
@@ -515,11 +607,18 @@ export default function ClientBoardPage() {
       targetItems.splice(insertAt, 0, updated);
       const posMap = new Map<string, number>();
       targetItems.forEach((c, i) => posMap.set(c.id, i));
-      const nextCards = [
+      return [
         ...without.map((c) => (posMap.has(c.id) ? { ...c, position: posMap.get(c.id)! } : c)),
         { ...updated, position: posMap.get(cardId) ?? insertAt },
       ];
-      return { ...prev, board: { ...prev.board, cards: nextCards } };
+    };
+    setData((prev) => {
+      if (!prev?.board) return prev;
+      return {
+        ...prev,
+        board: { ...prev.board, cards: moveIn(prev.board.cards) },
+        allBoards: prev.allBoards?.map((b) => ({ ...b, cards: moveIn(b.cards) })),
+      };
     });
   }
 
@@ -544,6 +643,7 @@ export default function ClientBoardPage() {
     if (dragCardId) {
       const cardId = dragCardId;
       setDragCardId(null);
+      if (!canMoveTo(cardId, targetList)) return;
       optimisticMoveCard(cardId, targetList);
       await mutateCard({ action: "move", cardId, list: targetList });
       return;
@@ -565,6 +665,7 @@ export default function ClientBoardPage() {
     if (!dragCardId) return;
     const cardId = dragCardId;
     setDragCardId(null);
+    if (!canMoveTo(cardId, targetList)) return;
     optimisticMoveCard(cardId, targetList, targetPosition);
     await mutateCard({ action: "move", cardId, list: targetList, position: targetPosition });
   }
@@ -658,6 +759,17 @@ export default function ClientBoardPage() {
     });
   };
 
+  /** Opens Create issue for a column. In the combined view, on a board that has that list. */
+  function startCreateIn(listName: string) {
+    setCreateList(listName);
+    setAddingInList(null);
+    setShowCreateModal(true);
+    if (combined && !boardLists.includes(listName)) {
+      const target = clientBoards!.find((b) => (b.lists.length ? b.lists : [...DEFAULT_LISTS] as string[]).includes(listName));
+      if (target) void loadBoard(target.boardId);
+    }
+  }
+
   async function handleCreateNewBoard(e: FormEvent) {
     e.preventDefault();
     const clientName = newBoardName.trim();
@@ -683,7 +795,24 @@ export default function ClientBoardPage() {
       setBoardCreateBusy(false);
     }
   }
-  const lists = board.lists.length ? board.lists : [...DEFAULT_LISTS];
+  const boardLists = board.lists.length ? board.lists : [...DEFAULT_LISTS];
+  // Clients on more than one board: the Board view shows every board together unless one is picked.
+  const clientBoards = !isAdmin && data.allBoards && data.allBoards.length > 1 ? data.allBoards : null;
+  const combined = Boolean(clientBoards) && boardScope === "all" && view === "kanban";
+  const boardNameOfCard = new Map<string, string>();
+  clientBoards?.forEach((b) => b.cards.forEach((c) => boardNameOfCard.set(c.id, b.clientName)));
+  // Union of every board's lists: standard columns first, custom ones before "Done".
+  const lists = combined
+    ? (() => {
+        const all = new Set<string>();
+        clientBoards!.forEach((b) => (b.lists.length ? b.lists : [...DEFAULT_LISTS]).forEach((l) => all.add(l)));
+        const std = (DEFAULT_LISTS as readonly string[]).filter((l) => all.has(l));
+        const custom = [...all].filter((l) => !std.includes(l));
+        const done = std.filter((l) => l.toLowerCase() === "done");
+        return [...std.filter((l) => !done.includes(l)), ...custom, ...done];
+      })()
+    : boardLists;
+  const scopeCards = combined ? clientBoards!.flatMap((b) => b.cards) : board.cards;
   const today = new Date().toISOString().slice(0, 10);
   const doneList = lists.find((l) => l.toLowerCase() === "done") || "Done";
 
@@ -695,8 +824,14 @@ export default function ClientBoardPage() {
 
   const cardKeyMap = new Map<string, string>();
   board.cards.forEach((c, idx) => cardKeyMap.set(c.id, `${keyPrefix}-${idx + 1}`));
+  clientBoards?.forEach((b) => {
+    const prefix = b.boardId.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase() || "TASK";
+    b.cards.forEach((c, idx) => {
+      if (!cardKeyMap.has(c.id)) cardKeyMap.set(c.id, `${prefix}-${idx + 1}`);
+    });
+  });
 
-  const activeCards = board.cards.filter((c) => !c.archived);
+  const activeCards = scopeCards.filter((c) => !c.archived);
   const isOverdue = (c: BoardCard) => Boolean(c.dueDate && c.dueDate < today && c.list !== doneList);
   const filterCounts: Record<QuickFilter, number> = {
     all: activeCards.length,
@@ -706,7 +841,7 @@ export default function ClientBoardPage() {
   };
 
   const q = search.trim().toLowerCase();
-  const visibleCards = board.cards.filter((c) => {
+  const visibleCards = scopeCards.filter((c) => {
     if (!showArchived && c.archived) return false;
     if (quickFilter === "mine" && c.assignee?.userId !== user.id) return false;
     if (quickFilter === "unassigned" && c.assignee) return false;
@@ -724,7 +859,7 @@ export default function ClientBoardPage() {
   });
 
   const filtersActive = quickFilter !== "all" || assigneeFilter.length > 0 || q.length > 0;
-  const archivedCount = board.cards.filter((c) => c.archived).length;
+  const archivedCount = scopeCards.filter((c) => c.archived).length;
   const activeMobileList = lists.includes(mobileList) ? mobileList : lists[0];
   const selectedCard = board.cards.find((c) => c.id === selectedCardId) || null;
   const openVisibleCards = visibleCards.filter((c) => c.list !== doneList);
@@ -749,7 +884,7 @@ export default function ClientBoardPage() {
     isReply?: boolean;
   };
 
-  const allBoardActivity: BoardActivityItem[] = board.cards
+  const allBoardActivity: BoardActivityItem[] = scopeCards
     .flatMap((c) => {
       const cardKey = cardKeyMap.get(c.id) || "";
       const comments = (c.comments || []).map((cm) => ({
@@ -1026,73 +1161,13 @@ export default function ClientBoardPage() {
                 </div>
               </div>
             ) : (
-              <div data-board-menu className="relative">
-                <button
-                  type="button"
-                  onClick={() => setBoardMenuOpen((v) => !v)}
-                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-transparent px-1.5 py-1.5 text-left transition-all duration-150 hover:border-[#E4E4E7] hover:bg-[#FAFAFA] active:scale-[0.99]"
-                >
-                  <div
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xs font-bold text-white shadow-xs"
-                    style={{ background: avatarColor(board.clientName) }}
-                  >
-                    {initials(board.clientName)}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-semibold text-[#09090B]">{board.clientName}</p>
-                    <p className="truncate text-[11px] text-[#71717A]">
-                      {hasBoard
-                        ? `${keyPrefix} · ${availableBoards.length} ${availableBoards.length === 1 ? "board" : "boards"}`
-                        : "0 boards assigned"}
-                    </p>
-                  </div>
-                  <ChevronsUpDown size={14} className="shrink-0 text-[#71717A]" />
-                </button>
-
-                <AnimatePresence>
-                  {boardMenuOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -4, scale: 0.98 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -4, scale: 0.98 }}
-                      transition={{ duration: 0.14 }}
-                      className="absolute left-0 right-0 z-40 mt-1.5 rounded-xl border border-[#E4E4E7] bg-white p-1.5 shadow-lg"
-                    >
-                      <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
-                        Your boards
-                      </p>
-                      <div className="max-h-52 space-y-0.5 overflow-y-auto overscroll-contain" data-lenis-prevent>
-                        {availableBoards.map((b) => {
-                          const active = b.boardId === board.boardId;
-                          return (
-                            <button
-                              key={b.boardId}
-                              type="button"
-                              onClick={() => {
-                                switchBoard(b.boardId);
-                                closeNav();
-                              }}
-                              className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors ${
-                                active
-                                  ? "bg-[#F4F4F5] font-semibold text-[#09090B]"
-                                  : "font-medium text-[#52525B] hover:bg-[#FAFAFA] hover:text-[#09090B]"
-                              }`}
-                            >
-                              <span
-                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold text-white"
-                                style={{ background: avatarColor(b.clientName) }}
-                              >
-                                {initials(b.clientName)}
-                              </span>
-                              <span className="flex-1 truncate">{b.clientName}</span>
-                              {active && <Check size={13} className="shrink-0 text-[#09090B]" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
+              // Clients: who is signed in. Boards are switched from "Your boards" below.
+              <div className="flex items-center gap-2.5 px-1.5 py-1.5">
+                <Avatar name={user.name} size={32} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] font-semibold text-[#09090B]">{user.name}</p>
+                  <p className="truncate text-[11px] capitalize text-[#71717A]">{user.role}</p>
+                </div>
               </div>
             )}
 
@@ -1102,12 +1177,16 @@ export default function ClientBoardPage() {
                 activeBoardId={board.boardId}
                 boards={availableBoards}
                 onSelectBoard={(id) => {
+                  setView("kanban");
                   switchBoard(id);
                   closeNav();
                 }}
               />
             )}
-            <SidebarHeading>{isAdmin ? `${board.clientName} board` : "Planning"}</SidebarHeading>
+            {/* Admins get these from the admin console nav above; only clients see them here. */}
+            {!isAdmin && (
+            <>
+            <SidebarHeading>Planning</SidebarHeading>
             <nav className="space-y-0.5">
               {navItems.map((item) => {
                 const active = view === item.id;
@@ -1194,6 +1273,8 @@ export default function ClientBoardPage() {
                 </button>
               );
             })()}
+            </>
+            )}
 
             {!isAdmin && availableBoards.length > 0 && (
               <>
@@ -1210,6 +1291,7 @@ export default function ClientBoardPage() {
                         key={b.boardId}
                         type="button"
                         onClick={() => {
+                                setBoardScope("board");
                                 switchBoard(b.boardId);
                                 closeNav();
                               }}
@@ -1249,15 +1331,6 @@ export default function ClientBoardPage() {
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
                   {renderSidebar(() => {})}
                 </div>
-          <div className="flex items-center gap-2.5 border-t border-[#E4E4E7] p-3">
-            <Avatar name={user.name} size={30} />
-            <div className="min-w-0">
-              <p className="truncate text-[13px] font-semibold text-[#09090B]">{user.name}</p>
-              <p className="truncate text-[11px] capitalize text-[#71717A]">
-                {user.role} · {board.boardId}
-              </p>
-            </div>
-          </div>
               </aside>
 
               <AnimatePresence>
@@ -1295,15 +1368,6 @@ export default function ClientBoardPage() {
                       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
                         {renderSidebar(() => setMobileNavOpen(false))}
                       </div>
-          <div className="flex items-center gap-2.5 border-t border-[#E4E4E7] p-3">
-            <Avatar name={user.name} size={30} />
-            <div className="min-w-0">
-              <p className="truncate text-[13px] font-semibold text-[#09090B]">{user.name}</p>
-              <p className="truncate text-[11px] capitalize text-[#71717A]">
-                {user.role} · {board.boardId}
-              </p>
-            </div>
-          </div>
                     </motion.aside>
                   </div>
                 )}
@@ -1331,7 +1395,7 @@ export default function ClientBoardPage() {
                   <span>Projects</span>
                 )}
                 <span className="text-[#B3B9C4]">/</span>
-                <span className="font-medium text-[#52525B]">{board.clientName}</span>
+                <span className="font-medium text-[#52525B]">{combined ? "All boards" : board.clientName}</span>
               </nav>
               <AnimatePresence mode="wait">
                 <motion.h1
@@ -1366,7 +1430,7 @@ export default function ClientBoardPage() {
             {/* Phone: list/archive actions sit beside the title so the filter row has room */}
             {view !== "dashboard" && (
               <div className="flex items-center gap-1.5 sm:hidden">
-                {view === "kanban" && (
+                {view === "kanban" && !combined && (
                   <button
                     type="button"
                     onClick={() => setAddingCustomList((v) => !v)}
@@ -1395,6 +1459,57 @@ export default function ClientBoardPage() {
               </div>
             )}
           </div>
+
+          {/* Board filter: clients on several boards choose all boards or one */}
+          {view === "kanban" && clientBoards && (
+            <div
+              role="group"
+              aria-label="Filter by board"
+              className="-mx-4 mb-3 flex items-center gap-1.5 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:flex-wrap sm:px-0 [&::-webkit-scrollbar]:hidden"
+            >
+              <span className="mr-1 shrink-0 text-xs font-medium text-[#71717A]">Board</span>
+              {[{ boardId: "__all__", clientName: "All boards", cards: clientBoards.flatMap((b) => b.cards) }, ...clientBoards].map(
+                (b) => {
+                  const isAll = b.boardId === "__all__";
+                  const on = isAll ? combined : !combined && b.boardId === board.boardId;
+                  const n = b.cards.filter((c) => !c.archived).length;
+                  return (
+                    <button
+                      key={b.boardId}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => {
+                        if (isAll) {
+                          setBoardScope("all");
+                        } else {
+                          setBoardScope("board");
+                          switchBoard(b.boardId);
+                        }
+                      }}
+                      className={`flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12.5px] font-medium transition-colors duration-150 ${
+                        on
+                          ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]"
+                          : "border-[#E4E4E7] bg-white text-[#52525B] hover:border-[#D4D4D8] hover:text-[#18181B]"
+                      }`}
+                    >
+                      {isAll ? (
+                        <Layers size={13} />
+                      ) : (
+                        <span
+                          className="flex h-4 w-4 items-center justify-center rounded text-[8.5px] font-bold text-white"
+                          style={{ background: avatarColor(b.clientName) }}
+                        >
+                          {initials(b.clientName)}
+                        </span>
+                      )}
+                      <span className="max-w-[180px] truncate">{b.clientName}</span>
+                      <span className={`tabular-nums ${on ? "text-[#3B82F6]" : "text-[#A1A1AA]"}`}>{n}</span>
+                    </button>
+                  );
+                }
+              )}
+            </div>
+          )}
 
           {/* Toolbar: chips + actions (hidden on Dashboard overview) */}
           {view !== "dashboard" && (
@@ -1449,7 +1564,7 @@ export default function ClientBoardPage() {
             </div>
 
             <div className="hidden shrink-0 items-center gap-2 sm:ml-auto sm:flex">
-              {view === "kanban" && (
+              {view === "kanban" && !combined && (
                 <button
                   type="button"
                   onClick={() => setAddingCustomList((v) => !v)}
@@ -1484,7 +1599,7 @@ export default function ClientBoardPage() {
           </div>
           )}
 
-          {view === "kanban" && addingCustomList && (
+          {view === "kanban" && !combined && addingCustomList && (
             <form
               onSubmit={handleAddCustomList}
               className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-[#E4E4E7] bg-white p-3"
@@ -1636,7 +1751,7 @@ export default function ClientBoardPage() {
                 <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                   <StatCard
                     icon={<Layers size={16} />}
-                    label="Total tasks"
+                    label="Open tasks"
                     value={dashTotal}
                     color="#2563EB"
                     active={clientPane === "total"}
@@ -1728,7 +1843,7 @@ export default function ClientBoardPage() {
                               onClick={() => setView("kanban")}
                               className="mt-2 cursor-pointer text-xs font-medium text-[#09090B] underline"
                             >
-                              View all {dashTotal} tasks on your {isMultiBoard ? "boards" : "board"} →
+                              View all {dashTotal} open tasks on your {isMultiBoard ? "boards" : "board"} →
                             </button>
                           )}
                         </div>
@@ -1834,7 +1949,7 @@ export default function ClientBoardPage() {
                         {isMultiBoard ? (
                           <div
                             style={{ width: `${dashPct}%`, background: "#16A34A" }}
-                            title={`${dashDone} of ${dashTotal} done`}
+                            title={`${dashDone} of ${combinedEntries.length} done`}
                           />
                         ) : (
                           lists.map((l) => {
@@ -1864,10 +1979,14 @@ export default function ClientBoardPage() {
                                 key={b.boardId}
                                 type="button"
                                 onClick={() => {
-                                  switchBoard(b.boardId);
-                                  setView("kanban");
+                                  const key = `board:${b.boardId}` as const;
+                                  setPaneSearch("");
+                                  setClientPane((p) => (p === key ? null : key));
                                 }}
-                                className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#F4F4F5] bg-[#FAFAFA] px-2.5 py-2 text-left text-xs transition hover:border-[#E4E4E7] hover:bg-white"
+                                aria-pressed={clientPane === `board:${b.boardId}`}
+                                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition hover:border-[#E4E4E7] hover:bg-white ${
+                                  clientPane === `board:${b.boardId}` ? "border-[#D4D4D8] bg-white" : "border-[#F4F4F5] bg-[#FAFAFA]"
+                                }`}
                               >
                                 <span className="flex min-w-0 items-center gap-2 font-medium text-[#09090B]">
                                   <span
@@ -2181,10 +2300,11 @@ export default function ClientBoardPage() {
                               <div className="group/title relative min-w-0">
                                 <h2
                                   onDoubleClick={() => {
+                                    if (combined) return; // lists belong to one board
                                     setRenamingList(listName);
                                     setRenameValue(listName);
                                   }}
-                                  title={`${listName} · Double-click to rename`}
+                                  title={combined ? listName : `${listName} · Double-click to rename`}
                                   className="-mx-1 cursor-text truncate rounded-md px-1 py-0.5 text-xs font-semibold uppercase tracking-wider transition-colors duration-150 group-hover/title:bg-white/80"
                                   style={{ color: theme.text }}
                                 >
@@ -2217,7 +2337,7 @@ export default function ClientBoardPage() {
                           )}
 
                           <div className="flex items-center gap-0.5 opacity-70 transition group-hover/col:opacity-100">
-                            {columnCards.length > 0 && (
+                            {columnCards.length > 0 && !combined && (
                               <button
                                 type="button"
                                 draggable
@@ -2243,7 +2363,7 @@ export default function ClientBoardPage() {
                             >
                               <Plus size={16} />
                             </button>
-                            {!(DEFAULT_LISTS as readonly string[]).includes(listName) && (
+                            {!combined && !(DEFAULT_LISTS as readonly string[]).includes(listName) && (
                               <button
                                 type="button"
                                 disabled={saving}
@@ -2292,6 +2412,7 @@ export default function ClientBoardPage() {
                                 key={card.id}
                                 card={card}
                                 cardKey={cardKeyMap.get(card.id) || ""}
+                                projectName={combined ? boardNameOfCard.get(card.id) : undefined}
                                 today={today}
                                 isDone={isDoneCol}
                                 index={cardIdx}
@@ -2300,7 +2421,7 @@ export default function ClientBoardPage() {
                                 showDropLine={dragOverCardId === card.id && dragCardId !== card.id}
                                 dropColor={theme.color}
                                 columnColor={theme.color}
-                                onOpen={() => setSelectedCardId(card.id)}
+                                onOpen={() => openCard(card.id)}
                                 footerAction={
                                   (isAdmin || card.clientEditable !== false) && !card.archived ? (
                                     <button
@@ -2326,7 +2447,19 @@ export default function ClientBoardPage() {
                                     if (dragOverCardId !== card.id) setDragOverCardId(card.id);
                                   }
                                 }}
-                                onDrop={(e) => handleCardDrop(e, listName, cardIdx)}
+                                onDrop={(e) =>
+                                  handleCardDrop(
+                                    e,
+                                    listName,
+                                    // Positions are per board: count only the dragged card's board-mates above.
+                                    combined
+                                      ? columnCards
+                                          .slice(0, cardIdx)
+                                          .filter((c) => boardNameOfCard.get(c.id) === boardNameOfCard.get(dragCardId || ""))
+                                          .length
+                                      : cardIdx
+                                  )
+                                }
                               />
                             ))}
                           </AnimatePresence>
@@ -2364,9 +2497,7 @@ export default function ClientBoardPage() {
                                 onSubmit={(e) => {
                                   e.preventDefault();
                                   if (!newTitle.trim()) return;
-                                  setCreateList(listName);
-                                  setAddingInList(null);
-                                  setShowCreateModal(true);
+                                  startCreateIn(listName);
                                 }}
                                 className="space-y-2"
                               >
@@ -2377,9 +2508,7 @@ export default function ClientBoardPage() {
                                     if (e.key === "Enter" && !e.shiftKey) {
                                       e.preventDefault();
                                       if (!newTitle.trim()) return;
-                                      setCreateList(listName);
-                                      setAddingInList(null);
-                                      setShowCreateModal(true);
+                                      startCreateIn(listName);
                                     }
                                     if (e.key === "Escape") setAddingInList(null);
                                   }}
@@ -2667,70 +2796,110 @@ export default function ClientBoardPage() {
               animate={{ opacity: 1, y: 0 }}
               className="grid grid-cols-1 gap-5 lg:grid-cols-12"
             >
-              <div className="rounded-xl border border-[#E4E4E7] bg-white p-2 shadow-sm lg:col-span-4 lg:max-h-[78vh] lg:overflow-y-auto lg:overscroll-contain" data-lenis-prevent>
-                <p className="px-2 pt-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                  {openVisibleCards.length} {openVisibleCards.length === 1 ? "issue" : "issues"}
+              <div className="rounded-xl border border-[#E4E4E7] bg-white p-1.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] lg:col-span-4 lg:max-h-[78vh] lg:overflow-y-auto lg:overscroll-contain" data-lenis-prevent>
+                <p className="px-2.5 pt-1.5 pb-2 text-[12px] text-[#71717A]">
+                  <span className="font-medium tabular-nums text-[#27272A]">{openVisibleCards.length}</span>{" "}
+                  {openVisibleCards.length === 1 ? "issue" : "issues"}
                 </p>
                 {openVisibleCards.length === 0 ? (
                   <EmptyState icon={<Search size={22} />} text="No matching issues." />
                 ) : (
-                  <div className="space-y-1">
-                    {openVisibleCards.map((c) => {
+                  <div className="space-y-0.5">
+                    {openVisibleCards.map((c, i) => {
                       const isActive = activeIssue?.id === c.id;
                       const theme = listTheme(c.list);
+                      const commentCount = c.comments?.length || 0;
                       return (
-                        <button
+                        <motion.button
                           key={c.id}
                           type="button"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          transition={{ duration: 0.28, delay: Math.min(i, 14) * 0.025, ease: [0.16, 1, 0.3, 1] }}
                           onClick={() => {
                             setActiveIssueId(c.id);
                             // Phones/tablets have no room for the side-by-side detail: open the issue panel.
                             if (window.matchMedia("(max-width: 1023px)").matches) setSelectedCardId(c.id);
                           }}
-                          className={`relative w-full cursor-pointer rounded-lg p-3 text-left transition ${
-                            isActive ? "" : "hover:bg-[#FAFAFA]"
+                          aria-current={isActive ? "true" : undefined}
+                          className={`group relative w-full cursor-pointer overflow-hidden rounded-lg px-3 py-2.5 text-left transition-colors duration-150 ${
+                            isActive ? "" : "hover:bg-[#F7F9FC]"
                           }`}
                         >
                           {isActive && (
                             <motion.span
                               layoutId="issue-active"
                               transition={SPRING}
-                              className="absolute inset-0 rounded-lg border border-[#18181B] bg-[#F4F4F5]/70"
+                              className="absolute inset-0 rounded-lg bg-[#EFF4FF] ring-1 ring-[#C7D7FE] ring-inset"
                             />
                           )}
+                          {/* Status-coloured accent: always on for the open issue, grows in on hover */}
+                          <span
+                            aria-hidden
+                            className={`absolute inset-y-2 left-0 w-[3px] rounded-r-full transition-transform duration-200 ease-out ${
+                              isActive ? "scale-y-100" : "scale-y-0 group-hover:scale-y-100"
+                            }`}
+                            style={{ background: theme.color }}
+                          />
                           <div className="relative flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <PriorityIcon priority={c.priority} />
-                              <span className="text-xs font-semibold text-[#71717A]">
-                                {cardKeyMap.get(c.id)}
-                              </span>
-                            </div>
+                            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium tabular-nums text-[#71717A]">
+                              <PriorityIcon priority={c.priority} size={13} />
+                              {cardKeyMap.get(c.id)}
+                            </span>
                             <span
-                              className="rounded px-2 py-0.5 text-[11px] font-medium"
-                              style={{ background: theme.soft, color: theme.text }}
+                              className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-medium"
+                              style={{
+                                background: theme.soft,
+                                color: theme.text,
+                                boxShadow: `inset 0 0 0 1px ${theme.color}40`,
+                              }}
                             >
+                              <span className="h-1.5 w-1.5 rounded-full" style={{ background: theme.color }} />
                               {c.list}
                             </span>
                           </div>
-                          <p className="relative mt-1.5 truncate text-[13px] font-medium text-[#09090B]">
+                          <p
+                            className={`relative mt-1.5 truncate text-[13.5px] leading-snug font-medium transition-colors duration-150 ${
+                              isActive ? "text-[#1D4ED8]" : "text-[#18181B] group-hover:text-[#2563EB]"
+                            }`}
+                          >
                             {c.title}
                           </p>
-                          <div className="relative mt-2 flex items-center justify-between text-xs text-[#71717A]">
-                            <span className="flex items-center gap-1.5">
+                          <div className="relative mt-2 flex items-center justify-between gap-2 text-[12px]">
+                            <span
+                              className={`flex min-w-0 items-center gap-1.5 ${
+                                c.assignee ? "text-[#52525B]" : "text-[#A1A1AA]"
+                              }`}
+                            >
                               {c.assignee ? (
                                 <>
-                                  <Avatar name={c.assignee.name} size={20} />
-                                  {c.assignee.name}
+                                  <Avatar name={c.assignee.name} size={18} />
+                                  <span className="truncate">{c.assignee.name}</span>
                                 </>
                               ) : (
                                 "Unassigned"
                               )}
                             </span>
-                            <span className="flex items-center gap-1">
-                              <MessageSquare size={13} /> {c.comments?.length || 0}
+                            <span className="flex shrink-0 items-center gap-2.5">
+                              {(c.dueDate || c.dueLabel) && (
+                                <DueChip
+                                  dueDate={c.dueDate || null}
+                                  dueLabel={c.dueLabel}
+                                  today={today}
+                                  isDone={c.list.toLowerCase() === "done"}
+                                />
+                              )}
+                              <span
+                                className={`flex items-center gap-1 tabular-nums ${
+                                  commentCount > 0 ? "text-[#52525B]" : "text-[#C4C4CC]"
+                                }`}
+                                title={`${commentCount} ${commentCount === 1 ? "comment" : "comments"}`}
+                              >
+                                <MessageSquare size={13} /> {commentCount}
+                              </span>
                             </span>
                           </div>
-                        </button>
+                        </motion.button>
                       );
                     })}
                   </div>
@@ -3014,7 +3183,8 @@ export default function ClientBoardPage() {
               role="dialog"
               aria-modal="true"
               aria-labelledby="create-issue-title"
-              className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl"
+              data-lenis-prevent
+              className="max-h-[92vh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl"
             >
               <div className="flex items-center justify-between border-b border-[#E4E4E7] px-6 py-4">
                 <div className="flex items-center gap-2.5">
@@ -3049,19 +3219,35 @@ export default function ClientBoardPage() {
                 </Field>
 
                 <Field label="Description">
-                  <textarea
-                    value={newDesc}
-                    onChange={(e) => setNewDesc(e.target.value)}
-                    rows={4}
-                    placeholder="Add more details, links or acceptance criteria…"
-                    className={`${inputClass} resize-y`}
-                  />
+                  <DescriptionEditor value={newDesc} onChange={setNewDesc} />
                 </Field>
+
+                {clientBoards && (
+                  <Field label="Board">
+                    <select
+                      value={board.boardId}
+                      onChange={async (e) => {
+                        // Load the chosen board so its lists and people fill the form.
+                        setNewAssigneeId("");
+                        const loaded = await loadBoard(e.target.value);
+                        const ls = loaded?.board?.lists?.length ? loaded.board.lists : [...DEFAULT_LISTS];
+                        if (!ls.includes(createList)) setCreateList(ls[0]);
+                      }}
+                      className={inputClass}
+                    >
+                      {clientBoards.map((b) => (
+                        <option key={b.boardId} value={b.boardId}>
+                          {b.clientName}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                )}
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <Field label="Status">
                     <select value={createList} onChange={(e) => setCreateList(e.target.value)} className={inputClass}>
-                      {lists.map((l) => (
+                      {boardLists.map((l) => (
                         <option key={l} value={l}>
                           {l}
                         </option>
@@ -3219,6 +3405,8 @@ export default function ClientBoardPage() {
                 const statusFilterName = clientPane.startsWith("status:")
                   ? clientPane.slice("status:".length)
                   : null;
+                const boardFilterId = clientPane.startsWith("board:") ? clientPane.slice("board:".length) : null;
+                const boardFilter = boardFilterId ? sourceBoards.find((b) => b.boardId === boardFilterId) || null : null;
                 const priorityFilterName = clientPane.startsWith("priority:")
                   ? (clientPane.slice("priority:".length) as "Urgent" | "High" | "Medium" | "Low")
                   : null;
@@ -3229,6 +3417,7 @@ export default function ClientBoardPage() {
                   if (clientPane === "completed" && !e.isDone) return false;
                   if (clientPane === "overdue" && !e.isOverdue) return false;
                   if (statusFilterName !== null && e.card.list !== statusFilterName) return false;
+                  if (boardFilterId !== null && e.b.boardId !== boardFilterId) return false;
                   if (
                     priorityFilterName !== null &&
                     (e.isDone || (e.card.priority || "Medium") !== priorityFilterName)
@@ -3242,7 +3431,30 @@ export default function ClientBoardPage() {
                     .includes(pq);
                 });
 
-                const meta = statusFilterName
+                if (boardFilterId) filtered.sort((a, b) => Number(a.isDone) - Number(b.isDone));
+                const boardDone = boardFilterId ? entries.filter((e) => e.b.boardId === boardFilterId && e.isDone).length : 0;
+                const boardTotal = boardFilterId ? entries.filter((e) => e.b.boardId === boardFilterId).length : 0;
+
+                const meta = boardFilterId
+                  ? {
+                      title: boardFilter?.clientName || "Board",
+                      color: "#FFFFFF",
+                      soft: avatarColor(boardFilter?.clientName || "Board"),
+                      icon: (
+                        <span className="text-[11px] font-bold">{initials(boardFilter?.clientName || "Board")}</span>
+                      ),
+                      subtitle: `${boardDone} of ${boardTotal} done (${
+                        boardTotal ? Math.round((boardDone / boardTotal) * 100) : 0
+                      }%)`,
+                      openLabel: "Open this board",
+                      onOpenFull: () => {
+                        setClientPane(null);
+                        setBoardScope("board");
+                        setView("kanban");
+                        switchBoard(boardFilterId);
+                      },
+                    }
+                  : statusFilterName
                   ? {
                       title: `${statusFilterName} issues`,
                       color: listTheme(statusFilterName).text,
@@ -3271,7 +3483,7 @@ export default function ClientBoardPage() {
                       }
                     : {
                         total: {
-                          title: "Total tasks",
+                          title: "Open tasks",
                           color: "#2563EB",
                           soft: "#EFF6FF",
                           icon: <Layers size={15} />,
@@ -3330,9 +3542,12 @@ export default function ClientBoardPage() {
                           {meta.icon}
                         </span>
                         <div className="flex min-w-0 items-center gap-2">
-                          <h2 className="truncate text-sm font-semibold text-[#09090B]">
-                            {meta.title}
-                          </h2>
+                          <div className="min-w-0">
+                            <h2 className="truncate text-sm font-semibold text-[#09090B]">{meta.title}</h2>
+                            {"subtitle" in meta && meta.subtitle && (
+                              <p className="text-[11px] tabular-nums text-[#71717A]">{meta.subtitle}</p>
+                            )}
+                          </div>
                           <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-semibold text-[#52525B] tabular-nums">
                             {filtered.length}
                           </span>
@@ -3448,8 +3663,10 @@ export default function ClientBoardPage() {
       {/* Mobile "move to" sheet */}
       <AnimatePresence>
           {(() => {
-            const moving = moveSheetCardId ? board.cards.find((c) => c.id === moveSheetCardId) : null;
+            const moving = moveSheetCardId ? scopeCards.find((c) => c.id === moveSheetCardId) : null;
             if (!moving) return null;
+            const owner = clientBoards?.find((b) => b.cards.some((c) => c.id === moving.id));
+            const moveLists = owner ? (owner.lists.length ? owner.lists : [...DEFAULT_LISTS]) : boardLists;
             const close = () => setMoveSheetCardId(null);
             return (
               <div key="move-sheet" className="fixed inset-0 z-[70] md:hidden">
@@ -3478,7 +3695,7 @@ export default function ClientBoardPage() {
                     <p className="mt-0.5 truncate text-[15px] font-semibold text-[#09090B]">{moving.title}</p>
                   </div>
                   <ul className="max-h-[50dvh] overflow-y-auto px-2 pb-2">
-                    {lists.map((listName) => {
+                    {moveLists.map((listName) => {
                       const theme = listTheme(listName);
                       const current = moving.list === listName;
                       const n = activeCards.filter((c) => c.list === listName).length;
@@ -3556,7 +3773,7 @@ export default function ClientBoardPage() {
                 clientName={board.clientName}
                 ticketKey={cardKeyMap.get(selectedCard.id)}
                 highlightCommentId={highlightCommentId}
-                lists={lists}
+                lists={boardLists}
                 assignableUsers={assignableUsers}
                 userRole={user.role}
                 saving={saving}

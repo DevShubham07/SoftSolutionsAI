@@ -94,6 +94,9 @@ export async function POST(request: Request) {
     if (!board) {
       return NextResponse.json({ error: "Board not found" }, { status: 404 });
     }
+    if (board.archived) {
+      return NextResponse.json({ error: "This board is archived. Restore it before inviting people." }, { status: 409 });
+    }
 
     const origin = new URL(request.url).origin;
     const now = new Date();

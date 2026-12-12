@@ -1,5 +1,6 @@
 "use client";
 
+import { descriptionPlainText } from "@/components/client/description-editor";
 import {
   Archive,
   CalendarDays,
@@ -317,7 +318,7 @@ export function BoardCardTile({
 
         {card.description && (
           <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#71717A]">
-            {card.description}
+            {descriptionPlainText(card.description)}
           </p>
         )}
 

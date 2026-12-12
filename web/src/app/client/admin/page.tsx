@@ -6,6 +6,8 @@ import {
   Archive,
   ArrowLeft,
   ArrowRight,
+  ArchiveRestore,
+  ArrowUpRight,
   BellRing,
   Building2,
   CalendarClock,
@@ -22,6 +24,7 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  PencilLine,
   Plus,
   Search,
   ShieldCheck,
@@ -29,9 +32,12 @@ import {
   Timer,
   User as UserIcon,
   UserPlus,
+  Trash2,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -39,6 +45,7 @@ import { CardDetailPanel } from "@/components/client/card-detail-modal";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { DescriptionEditor } from "@/components/client/description-editor";
 import { AdminReportsView } from "@/components/client/admin-reports-view";
 import { AdminTeamView } from "@/components/client/admin-team-view";
 import { loginHrefForCurrentPage } from "@/lib/client-links";
@@ -50,8 +57,10 @@ import {
   BrandMark,
   DueChip,
   EmptyState,
+  Field,
   IconBadge,
   Panel,
+  PRIORITY,
   PriorityIcon,
   SPRING,
   SidebarHeading,
@@ -71,6 +80,24 @@ import {
   isAdminTab,
 } from "@/components/client/admin-nav";
 import type { AdminUserSummary, BoardCard } from "@/lib/client-storage";
+
+type Priority = "Low" | "Medium" | "High" | "Urgent";
+
+/** Issue being composed in the Create issue popup (quick-add hands its title over to this). */
+interface CreateDraft {
+  boardId: string;
+  list: string;
+  title: string;
+  description: string;
+  assigneeId: string;
+  priority: Priority;
+  dueDate: string;
+  dueLabel: string;
+  clientEditable: boolean;
+}
+
+const createInputClass =
+  "w-full rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-sm text-[#18181B] outline-none transition placeholder:text-[#A1A1AA] hover:border-[#D4D4D8] focus:border-[#2563EB] focus:ring-2 focus:ring-[#BFDBFE]";
 
 interface BoardSummary {
   boardId: string;
@@ -98,9 +125,24 @@ interface AdminOverviewResponse {
     role: "admin";
   };
   boards: BoardSummary[];
+  archivedBoards?: ArchivedBoardSummary[];
   tickets: AdminTicket[];
   users: AdminUserSummary[];
 }
+
+interface ArchivedBoardSummary {
+  boardId: string;
+  clientName: string;
+  archivedAt: string;
+  archivedBy: string | null;
+  totalCards: number;
+  totalComments: number;
+}
+
+type BoardAction =
+  | { kind: "rename"; boardId: string; clientName: string }
+  | { kind: "archive"; boardId: string; clientName: string; totalCards: number }
+  | { kind: "delete"; boardId: string; clientName: string; totalCards: number; totalComments: number };
 
 type NavTab = AdminTab;
 
@@ -230,6 +272,12 @@ export default function AdminPanelPage() {
   const [shareTarget, setShareTarget] = useState<{ boardId: string; clientName: string } | null>(null);
   const [showMcpModal, setShowMcpModal] = useState(false);
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
+  const [boardAction, setBoardAction] = useState<BoardAction | null>(null);
+  const [boardActionBusy, setBoardActionBusy] = useState(false);
+  const [boardActionError, setBoardActionError] = useState("");
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [renameText, setRenameText] = useState("");
+  const [archivedOpen, setArchivedOpen] = useState(false);
   const [newBoardName, setNewBoardName] = useState("");
   const [creatingBoard, setCreatingBoard] = useState(false);
   const [search, setSearch] = useState("");
@@ -258,6 +306,7 @@ export default function AdminPanelPage() {
   const [createBoardId, setCreateBoardId] = useState<string>("");
   const [newTitle, setNewTitle] = useState("");
   const [newClientEditable, setNewClientEditable] = useState(true);
+  const [createDraft, setCreateDraft] = useState<CreateDraft | null>(null);
   const [addingCustomList, setAddingCustomList] = useState(false);
   const [customListName, setCustomListName] = useState("");
   const [customListTargetBoard, setCustomListTargetBoard] = useState("all");
@@ -292,6 +341,65 @@ export default function AdminPanelPage() {
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+
+  function openBoardAction(action: BoardAction) {
+    setBoardAction(action);
+    setBoardActionError("");
+    setDeleteConfirmText("");
+    setRenameText(action.kind === "rename" ? action.clientName : "");
+  }
+
+  /** Archive, restore or permanently delete a board. Returns true when it worked. */
+  async function runBoardAction(
+    action: "archive_board" | "restore_board" | "delete_board" | "rename_board",
+    boardId: string,
+    confirmName?: string
+  ): Promise<boolean> {
+    setBoardActionBusy(true);
+    setBoardActionError("");
+    try {
+      const res = await fetch("/api/board", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(
+          action === "rename_board" ? { action, boardId, name: confirmName } : { action, boardId, confirmName }
+        ),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setBoardActionError(err.error || "Something went wrong. Nothing was changed.");
+        return false;
+      }
+      // Don't leave filters pointing at a board that just left the active list.
+      if (action === "archive_board" || action === "delete_board") {
+        setFilterBoard((cur) => (cur === boardId ? "all" : cur));
+        setKanbanBoardFilter((cur) => (cur === boardId ? "all" : cur));
+      }
+      await loadOverview();
+      return true;
+    } catch {
+      setBoardActionError("Network error. Nothing was changed.");
+      return false;
+    } finally {
+      setBoardActionBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!boardAction) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || boardActionBusy) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && el.tagName === "INPUT" && (el as HTMLInputElement).value) {
+        el.blur();
+        return;
+      }
+      setBoardAction(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [boardAction, boardActionBusy]);
 
   const loadOverview = useCallback(async () => {
     const res = await fetch("/api/admin/overview", { credentials: "same-origin" });
@@ -337,7 +445,7 @@ export default function AdminPanelPage() {
     })();
   }, [loadOverview]);
 
-  async function mutateTicket(boardId: string, payload: Record<string, unknown>) {
+  async function mutateTicket(boardId: string, payload: Record<string, unknown>): Promise<boolean> {
     setSaving(true);
     setErrorMsg("");
     try {
@@ -350,13 +458,76 @@ export default function AdminPanelPage() {
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string };
         setErrorMsg(err.error || "Could not update ticket");
-        return;
+        return false;
       }
       await loadOverview();
+      return true;
+    } catch {
+      setErrorMsg("Network error, please try again");
+      return false;
     } finally {
       setSaving(false);
     }
   }
+
+  /** Active people who can be assigned on a board: every admin, plus clients with access to it. */
+  function usersForBoard(boardId: string) {
+    return (data?.users || []).filter(
+      (u) =>
+        u.active !== false &&
+        (u.role === "admin" || u.boardId === boardId || (u.boardIds || []).includes(boardId))
+    );
+  }
+
+  function openCreateDraft(boardId: string, list: string, title: string, clientEditable: boolean) {
+    const lists = data?.boards.find((b) => b.boardId === boardId)?.lists || [];
+    setErrorMsg("");
+    setCreateDraft({
+      boardId,
+      list: lists.includes(list) ? list : lists[0] || list,
+      title,
+      description: "",
+      assigneeId: "",
+      priority: "Medium",
+      dueDate: "",
+      dueLabel: "",
+      clientEditable,
+    });
+  }
+
+  async function submitCreateDraft(e: React.FormEvent) {
+    e.preventDefault();
+    if (!createDraft || !createDraft.title.trim()) return;
+    const d = createDraft;
+    const ok = await mutateTicket(d.boardId, {
+      action: "create",
+      list: d.list,
+      title: d.title.trim(),
+      description: d.description.trim(),
+      priority: d.priority,
+      ...(d.assigneeId ? { assigneeId: d.assigneeId } : {}),
+      ...(d.dueDate ? { dueDate: d.dueDate } : {}),
+      ...(d.dueLabel.trim() ? { dueLabel: d.dueLabel.trim() } : {}),
+      clientEditable: d.clientEditable,
+    });
+    if (ok) setCreateDraft(null);
+  }
+
+  // Create popup: Escape first leaves a focused field, then closes.
+  useEffect(() => {
+    if (!createDraft) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) {
+        el.blur();
+        return;
+      }
+      setCreateDraft(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [createDraft]);
 
   async function handleAddCustomList(e: React.FormEvent) {
     e.preventDefault();
@@ -626,15 +797,38 @@ export default function AdminPanelPage() {
     .filter((t) => matchesSearch(t) && t.dueDate && !isDoneList(t.list) && (t.dueDate as string) <= in30)
     .sort((a, b) => (a.dueDate as string).localeCompare(b.dueDate as string));
   const deadlineGroups = [
-    { id: "overdue", label: "Overdue", color: "#C9372C", items: dueOpen.filter((t) => (t.dueDate as string) < today) },
-    { id: "today", label: "Today", color: "#52525B", items: dueOpen.filter((t) => t.dueDate === today) },
+    {
+      id: "overdue",
+      label: "Overdue",
+      color: "#DC2626",
+      soft: "#FEF2F2",
+      border: "#FECACA",
+      items: dueOpen.filter((t) => (t.dueDate as string) < today),
+    },
+    {
+      id: "today",
+      label: "Today",
+      color: "#D97706",
+      soft: "#FFFBEB",
+      border: "#FDE68A",
+      items: dueOpen.filter((t) => t.dueDate === today),
+    },
     {
       id: "week",
       label: "Next 7 days",
-      color: "#18181B",
+      color: "#2563EB",
+      soft: "#EFF6FF",
+      border: "#BFDBFE",
       items: dueOpen.filter((t) => (t.dueDate as string) > today && (t.dueDate as string) <= in7),
     },
-    { id: "later", label: "Within 30 days", color: "#71717A", items: dueOpen.filter((t) => (t.dueDate as string) > in7) },
+    {
+      id: "later",
+      label: "Within 30 days",
+      color: "#7C3AED",
+      soft: "#F5F3FF",
+      border: "#DDD6FE",
+      items: dueOpen.filter((t) => (t.dueDate as string) > in7),
+    },
   ];
 
   /* ---------- Dashboard: recent activity ---------- */
@@ -1178,7 +1372,7 @@ export default function AdminPanelPage() {
                   </div>
 
                   <div
-                    className="-mx-2.5 mt-3 space-y-0.5 lg:max-h-[26rem] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
+                    className="-mx-2.5 mt-3 divide-y divide-[#F1F1F4] lg:max-h-[26rem] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
                     data-lenis-prevent
                   >
                     {shownAttention.length === 0 ? (
@@ -1195,6 +1389,8 @@ export default function AdminPanelPage() {
                           const t = item.ticket;
                           const canAssignMe =
                             !t.assignee && data.users.some((u) => u.id === data.user.id);
+                          // Accent follows the most urgent reason: overdue first, then the first listed one.
+                          const accent = REASON_META[item.reasons.includes("overdue") ? "overdue" : item.reasons[0]]?.color || "#A1A1AA";
                           return (
                             <motion.div
                               key={`${t.boardId}:${t.id}`}
@@ -1202,22 +1398,31 @@ export default function AdminPanelPage() {
                               initial={{ opacity: 0, y: 6 }}
                               animate={{ opacity: 1, y: 0 }}
                               exit={{ opacity: 0, height: 0 }}
-                              transition={{ delay: Math.min(i, 10) * 0.025 }}
+                              transition={{ duration: 0.28, delay: Math.min(i, 10) * 0.03, ease: [0.16, 1, 0.3, 1] }}
+                              className="py-1"
                             >
-                              {/* The whole row opens the issue; "Assign to me" sits beside it as a
+                              {/* The whole row opens the issue; the Assign menu sits beside it as a
                                   sibling (not nested inside it) so both stay reachable by keyboard and touch. */}
-                              <div className="group relative flex items-start gap-3 rounded-lg px-2.5 py-2.5 transition hover:bg-[#FAFAFA]">
+                              <div className="group relative flex items-start gap-3 overflow-hidden rounded-lg px-2.5 py-2 transition-colors duration-150 hover:bg-[#F7F9FC]">
+                                {/* Reason-coloured accent that grows in on hover */}
+                                <span
+                                  aria-hidden
+                                  className="absolute inset-y-2 left-0 w-[3px] scale-y-0 rounded-r-full transition-transform duration-200 ease-out group-hover:scale-y-100"
+                                  style={{ background: accent }}
+                                />
                                 <span className="mt-0.5 shrink-0">
                                   <PriorityIcon priority={t.priority} />
                                 </span>
-                                <div className="min-w-0 flex-1">
+                                <div className="min-w-0 flex-1 transition-transform duration-200 ease-out group-hover:translate-x-0.5">
                                   <button
                                     type="button"
                                     onClick={() => openTicket(t, item.lastClientCommentId)}
                                     className="flex w-full min-w-0 cursor-pointer items-baseline gap-2 text-left after:absolute after:inset-0 after:rounded-lg after:content-['']"
                                   >
                                     <span className="shrink-0 font-mono text-[11px] font-medium text-[#71717A]">{t.ticketKey}</span>
-                                    <span className="line-clamp-2 text-[13px] font-medium text-[#09090B] sm:line-clamp-1">{t.title}</span>
+                                    <span className="line-clamp-2 text-[13px] font-medium text-[#18181B] transition-colors duration-150 group-hover:text-[#2563EB] sm:line-clamp-1">
+                                      {t.title}
+                                    </span>
                                   </button>
                                   <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
                                     <span className="inline-flex min-w-0 items-center gap-1 text-xs text-[#71717A]">
@@ -1235,36 +1440,22 @@ export default function AdminPanelPage() {
                                   )}
                                 </div>
                                 <div className="relative z-[1] flex shrink-0 items-center gap-2">
-                                  {canAssignMe && (
-                                    <button
-                                      type="button"
-                                      disabled={saving}
-                                      onClick={() =>
-                                        void mutateTicket(t.boardId, {
-                                          action: "assign",
-                                          cardId: t.id,
-                                          assigneeId: data.user.id,
-                                        })
-                                      }
-                                      aria-label={`Assign ${t.ticketKey} to me`}
-                                      title="Assign to me"
-                                      className="flex h-8 w-8 cursor-pointer items-center justify-center gap-1 rounded-full border border-dashed border-[#B3B9C4] bg-white text-xs font-semibold text-[#52525B] transition hover:border-solid hover:border-[#18181B] hover:text-[#18181B] disabled:cursor-wait disabled:opacity-50 sm:h-7 sm:w-auto sm:pr-2.5 sm:pl-1.5"
-                                    >
-                                      <UserPlus size={14} className="shrink-0" />
-                                      <span className="hidden sm:inline">Assign to me</span>
-                                    </button>
-                                  )}
                                   {t.assignee ? (
                                     <Avatar name={t.assignee.name} size={28} />
                                   ) : (
-                                    !canAssignMe && (
-                                      <span
-                                        title="Unassigned"
-                                        className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-dashed border-[#B3B9C4] text-[#A1A1AA]"
-                                      >
-                                        <UserIcon size={13} />
-                                      </span>
-                                    )
+                                    <AssignMenu
+                                      ticketKey={t.ticketKey}
+                                      users={usersForBoard(t.boardId)}
+                                      currentUserId={canAssignMe ? data.user.id : null}
+                                      disabled={saving}
+                                      onAssign={(userId) =>
+                                        void mutateTicket(t.boardId, {
+                                          action: "assign",
+                                          cardId: t.id,
+                                          assigneeId: userId,
+                                        })
+                                      }
+                                    />
                                   )}
                                 </div>
                               </div>
@@ -1280,8 +1471,8 @@ export default function AdminPanelPage() {
                 <Panel id="dash-due" className="lg:col-span-5">
                   <PanelHeader
                     icon={<CalendarClock size={17} />}
-                    color="#52525B"
-                    soft="#F4F4F5"
+                    color="#D97706"
+                    soft="#FFFBEB"
                     title="Due soon"
                     count={deadlineGroups.reduce((n, g) => n + g.items.length, 0)}
                   />
@@ -1299,27 +1490,53 @@ export default function AdminPanelPage() {
                             <p className="mb-1 flex items-center gap-2 px-2.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: g.color }}>
                               <span className="h-2 w-2 rounded-full" style={{ background: g.color }} />
                               {g.label}
-                              <span className="text-[#A1A1AA]">{g.items.length}</span>
+                              <span
+                                className="rounded-full px-1.5 text-[10px] tabular-nums"
+                                style={{ background: g.soft, color: g.color }}
+                              >
+                                {g.items.length}
+                              </span>
                             </p>
-                            <div className="space-y-0.5">
-                              {g.items.map((t) => (
-                                <button
+                            <div className="divide-y divide-[#F1F1F4]">
+                              {g.items.map((t, i) => (
+                                <motion.div
                                   key={`${t.boardId}:${t.id}`}
+                                  initial={{ opacity: 0, y: 6 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  transition={{ duration: 0.28, delay: Math.min(i, 10) * 0.03, ease: [0.16, 1, 0.3, 1] }}
+                                  className="py-1"
+                                >
+                                <button
                                   type="button"
                                   onClick={() => openTicket(t)}
-                                  className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 text-left transition hover:bg-[#FAFAFA]"
+                                  className="group relative flex w-full cursor-pointer items-center gap-3 overflow-hidden rounded-lg px-2.5 py-1.5 text-left transition-colors duration-150 hover:bg-[#F7F9FC]"
                                 >
+                                  <span
+                                    aria-hidden
+                                    className="absolute inset-y-2 left-0 w-[3px] scale-y-0 rounded-r-full transition-transform duration-200 ease-out group-hover:scale-y-100"
+                                    style={{ background: g.color }}
+                                  />
                                   <div
-                                    className="flex w-11 shrink-0 flex-col items-center rounded-md border py-0.5 leading-tight"
-                                    style={{ borderColor: g.id === "overdue" ? "#F87168" : "#E4E4E7" }}
+                                    className="flex w-11 shrink-0 flex-col items-center overflow-hidden rounded-md border bg-white leading-tight transition duration-200 ease-out group-hover:-translate-y-px group-hover:shadow-[0_2px_6px_-2px_rgba(16,24,40,0.15)]"
+                                    style={{ borderColor: g.border }}
                                   >
-                                    <span className="text-[10px] font-semibold uppercase" style={{ color: g.color }}>
+                                    <span
+                                      className="w-full py-px text-center text-[10px] font-semibold uppercase text-white"
+                                      style={{ background: g.color }}
+                                    >
                                       {monthShort(t.dueDate as string)}
                                     </span>
-                                    <span className="text-sm font-semibold tabular-nums text-[#09090B]">{dayNum(t.dueDate as string)}</span>
+                                    <span
+                                      className="w-full py-0.5 text-center text-sm font-semibold tabular-nums"
+                                      style={{ background: g.soft, color: g.color }}
+                                    >
+                                      {dayNum(t.dueDate as string)}
+                                    </span>
                                   </div>
                                   <div className="min-w-0 flex-1">
-                                    <p className="truncate text-[13px] font-medium text-[#09090B]">{t.title}</p>
+                                    <p className="truncate text-[13px] font-medium text-[#18181B] transition-colors duration-150 group-hover:text-[#2563EB]">
+                                      {t.title}
+                                    </p>
                                     <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#71717A]">
                                       <span className="font-mono text-[11px] font-medium">{t.ticketKey}</span>
                                       <span className="h-1.5 w-1.5 rounded-full" style={{ background: avatarColor(t.clientName) }} />
@@ -1327,7 +1544,10 @@ export default function AdminPanelPage() {
                                       {t.dueLabel && <span className="font-medium text-[#52525B]">· {t.dueLabel}</span>}
                                     </p>
                                   </div>
-                                  <span className="shrink-0 text-xs font-semibold" style={{ color: g.color }}>
+                                  <span
+                                    className="shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                                    style={{ color: g.color, background: g.soft, borderColor: g.border }}
+                                  >
                                     {dueRelative(t.dueDate as string, today)}
                                   </span>
                                   {t.assignee ? (
@@ -1338,6 +1558,7 @@ export default function AdminPanelPage() {
                                     </span>
                                   )}
                                 </button>
+                                </motion.div>
                               ))}
                             </div>
                           </div>
@@ -1848,15 +2069,11 @@ export default function AdminPanelPage() {
                             <motion.form
                               initial={{ opacity: 0, y: 6 }}
                               animate={{ opacity: 1, y: 0 }}
-                              onSubmit={async (e) => {
+                              onSubmit={(e) => {
                                 e.preventDefault();
                                 if (!newTitle.trim() || !defaultCreateBoard) return;
-                                await mutateTicket(defaultCreateBoard, {
-                                  action: "create",
-                                  list: listName,
-                                  title: newTitle.trim(),
-                                  clientEditable: newClientEditable,
-                                });
+                                // Hand the title over to the full Create issue popup instead of creating straight away.
+                                openCreateDraft(defaultCreateBoard, listName, newTitle.trim(), newClientEditable);
                                 setNewTitle("");
                                 setNewClientEditable(true);
                                 setAddingInList(null);
@@ -1904,10 +2121,10 @@ export default function AdminPanelPage() {
                               <div className="flex items-center gap-2">
                                 <button
                                   type="submit"
-                                  disabled={saving || !newTitle.trim()}
+                                  disabled={!newTitle.trim()}
                                   className="cursor-pointer rounded-lg bg-[#18181B] px-3.5 py-1.5 text-sm font-semibold text-white transition hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-50"
                                 >
-                                  {saving ? "Adding…" : "Add issue"}
+                                  Add issue
                                 </button>
                                 <button
                                   type="button"
@@ -1999,6 +2216,35 @@ export default function AdminPanelPage() {
                             Issues ({b.totalCards})
                           </button>
                           <div className="flex shrink-0 items-center gap-2">
+                            <div className="flex items-center">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openBoardAction({ kind: "rename", boardId: b.boardId, clientName: b.clientName })
+                              }
+                              title="Rename board"
+                              aria-label={`Rename board ${b.clientName}`}
+                              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#A1A1AA] transition-colors hover:bg-[#F4F4F5] hover:text-[#52525B]"
+                            >
+                              <PencilLine size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openBoardAction({
+                                  kind: "archive",
+                                  boardId: b.boardId,
+                                  clientName: b.clientName,
+                                  totalCards: b.totalCards,
+                                })
+                              }
+                              title="Archive board"
+                              aria-label={`Archive board ${b.clientName}`}
+                              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#A1A1AA] transition-colors hover:bg-[#F4F4F5] hover:text-[#52525B]"
+                            >
+                              <Archive size={14} />
+                            </button>
+                            </div>
                             <button
                               type="button"
                               onClick={() => setShareTarget({ boardId: b.boardId, clientName: b.clientName })}
@@ -2041,29 +2287,112 @@ export default function AdminPanelPage() {
                   </motion.button>
                 </div>
               )}
+
+              {(data?.archivedBoards?.length || 0) > 0 && (
+                <section className="overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setArchivedOpen((v) => !v)}
+                    aria-expanded={archivedOpen}
+                    className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-[#FAFAFA]"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Archive size={15} className="text-[#A1A1AA]" />
+                      <span className="text-sm font-semibold text-[#18181B]">Archived boards</span>
+                      <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[#52525B]">
+                        {data?.archivedBoards?.length}
+                      </span>
+                      <span className="hidden text-xs text-[#A1A1AA] sm:inline">
+                        Hidden from clients and Claude · read-only
+                      </span>
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      className={`text-[#A1A1AA] transition-transform duration-200 ${archivedOpen ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                  <AnimatePresence initial={false}>
+                    {archivedOpen && (
+                      <motion.ul
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: "auto", opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                        className="divide-y divide-[#F1F1F4] overflow-hidden border-t border-[#F1F1F4]"
+                      >
+                        {data?.archivedBoards?.map((ab) => (
+                          <li
+                            key={ab.boardId}
+                            className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-[#FAFAFA]"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-[#3F3F46]">{ab.clientName}</p>
+                              <p className="mt-0.5 text-xs text-[#A1A1AA]">
+                                Archived {timeAgo(ab.archivedAt)}
+                                {ab.archivedBy ? ` by ${ab.archivedBy}` : ""} · {ab.totalCards}{" "}
+                                {ab.totalCards === 1 ? "issue" : "issues"} · {ab.totalComments}{" "}
+                                {ab.totalComments === 1 ? "comment" : "comments"}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={boardActionBusy}
+                                onClick={() => void runBoardAction("restore_board", ab.boardId)}
+                                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-2.5 text-xs font-medium text-[#18181B] transition-colors hover:bg-[#FAFAFA] disabled:opacity-50"
+                              >
+                                <ArchiveRestore size={13} /> Restore
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openBoardAction({
+                                    kind: "delete",
+                                    boardId: ab.boardId,
+                                    clientName: ab.clientName,
+                                    totalCards: ab.totalCards,
+                                    totalComments: ab.totalComments,
+                                  })
+                                }
+                                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#DC2626] transition-colors hover:bg-[#FEF2F2]"
+                              >
+                                <Trash2 size={13} /> Delete permanently
+                              </button>
+                            </div>
+                          </li>
+                        ))}
+                      </motion.ul>
+                    )}
+                  </AnimatePresence>
+                  {boardActionError && !boardAction && (
+                    <p className="border-t border-[#F1F1F4] px-5 py-2.5 text-xs text-[#DC2626]">{boardActionError}</p>
+                  )}
+                </section>
+              )}
             </motion.div>
           )}
 
           {/* =========================== ISSUES (LIST) =========================== */}
           {activeTab === "tasks" && issuesView === "list" && (
             <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E4E4E7] bg-white p-3 shadow-xs">
-                <div className="inline-flex rounded-lg border border-[#E4E4E7] bg-[#F4F4F5] p-0.5 text-xs font-medium">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E4E4E7] bg-white p-2.5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+                <div className="inline-flex h-8 items-center rounded-lg border border-[#E4E4E7] bg-[#F4F4F5] p-0.5 text-[13px]">
                   <button
                     type="button"
                     onClick={() => setIssuesView("board")}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[#71717A] hover:text-[#09090B]"
+                    className="inline-flex h-full cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[#71717A] transition-colors duration-150 hover:text-[#18181B]"
                   >
-                    <SquareKanban size={13} /> Board
+                    <SquareKanban size={14} /> Board
                   </button>
                   <button
                     type="button"
                     onClick={() => setIssuesView("list")}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-white px-2.5 py-1 font-semibold text-[#09090B] shadow-2xs"
+                    className="inline-flex h-full cursor-pointer items-center gap-1.5 rounded-md bg-white px-2.5 font-medium text-[#18181B] shadow-[0_1px_2px_rgba(16,24,40,0.08)]"
                   >
-                    <ListTodo size={13} /> List
+                    <ListTodo size={14} /> List
                   </button>
                 </div>
+                <span className="mx-1 hidden h-5 w-px bg-[#E4E4E7] sm:block" aria-hidden />
                 <FilterSelect value={filterBoard} onChange={setFilterBoard} label="Board">
                   <option value="all">All boards</option>
                   {data.boards.map((b) => (
@@ -2090,10 +2419,10 @@ export default function AdminPanelPage() {
                   ))}
                 </FilterSelect>
                 <ToggleChip active={onlyOverdue} onClick={() => setOnlyOverdue((v) => !v)} tone="red">
-                  <AlarmClock size={15} /> Overdue only
+                  <AlarmClock size={14} /> Overdue only
                 </ToggleChip>
                 <ToggleChip active={showArchived} onClick={() => setShowArchived((v) => !v)} tone="purple">
-                  <Archive size={15} /> Show archived
+                  <Archive size={14} /> Show archived
                 </ToggleChip>
                 {issueFiltersActive && (
                   <button
@@ -2104,30 +2433,31 @@ export default function AdminPanelPage() {
                       setFilterAssignee("all");
                       setOnlyOverdue(false);
                     }}
-                    className="flex cursor-pointer items-center gap-1 rounded-full px-3 py-1.5 text-sm font-semibold text-[#18181B] hover:bg-[#F4F4F5]"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-[13px] text-[#52525B] transition-colors duration-150 hover:bg-[#F4F4F5] hover:text-[#18181B]"
                   >
-                    <X size={15} /> Clear
+                    <X size={14} /> Clear
                   </button>
                 )}
-                <span className="ml-auto pr-1 text-sm font-medium text-[#71717A]">
-                  {filteredTickets.length} {filteredTickets.length === 1 ? "issue" : "issues"}
+                <span className="ml-auto pr-1.5 text-[13px] text-[#71717A]">
+                  <span className="font-medium text-[#27272A] tabular-nums">{filteredTickets.length}</span>{" "}
+                  {filteredTickets.length === 1 ? "issue" : "issues"}
                 </span>
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-[#E4E4E7] bg-white shadow-sm">
-                <table className="w-full min-w-[900px] text-left text-sm">
-                  <thead className="border-b border-[#E4E4E7] bg-[#FAFAFA] text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
-                    <tr>
-                      <th className="px-4 py-3">Key</th>
-                      <th className="px-4 py-3">Summary</th>
-                      <th className="px-4 py-3">Project</th>
-                      <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Assignee</th>
-                      <th className="px-4 py-3">Due</th>
-                      <th className="px-4 py-3">Activity</th>
+              <div className="overflow-x-auto rounded-xl border border-[#E4E4E7] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+                <table className="w-full min-w-[900px] text-left text-[13px] text-[#3F3F46]">
+                  <thead className="bg-[#FAFAFA] text-[11px] font-medium uppercase tracking-[0.06em] text-[#71717A]">
+                    <tr className="border-b border-[#EDEDF0]">
+                      <th className="w-[112px] py-2.5 pr-3 pl-5 font-medium">Key</th>
+                      <th className="min-w-[220px] px-3 py-2.5 font-medium">Summary</th>
+                      <th className="px-3 py-2.5 font-medium">Project</th>
+                      <th className="w-[150px] px-3 py-2.5 font-medium">Status</th>
+                      <th className="w-[220px] px-3 py-2.5 font-medium">Assignee</th>
+                      <th className="w-[110px] px-3 py-2.5 font-medium">Due</th>
+                      <th className="w-[96px] py-2.5 pr-5 pl-3 font-medium">Activity</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E4E4E7]">
+                  <tbody>
                     {filteredTickets.length === 0 ? (
                       <tr>
                         <td colSpan={7}>
@@ -2135,111 +2465,175 @@ export default function AdminPanelPage() {
                         </td>
                       </tr>
                     ) : (
-                      filteredTickets.map((t) => {
+                      filteredTickets.map((t, i) => {
                         const totalMins = (t.worklogs || []).reduce(
                           (acc, w) => acc + (w.timeSpentMinutes || 0),
                           0
                         );
                         const theme = listTheme(t.list);
+                        const commentCount = t.comments?.length || 0;
                         return (
-                          <tr key={`${t.boardId}:${t.id}`} className={`transition hover:bg-[#FAFAFA] ${t.archived ? "opacity-60" : ""}`}>
-                            <td className="whitespace-nowrap px-4 py-3">
-                              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#52525B]">
-                                <PriorityIcon priority={t.priority} />
+                          <motion.tr
+                            key={`${t.boardId}:${t.id}`}
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: t.archived ? 0.6 : 1, y: 0 }}
+                            transition={{ duration: 0.28, delay: Math.min(i, 14) * 0.025, ease: [0.16, 1, 0.3, 1] }}
+                            // The whole row opens the issue; the status and assignee pickers keep their own clicks.
+                            onClick={(e) => {
+                              if ((e.target as HTMLElement).closest("select, button, a, input, label")) return;
+                              openTicket(t);
+                            }}
+                            className="group cursor-pointer border-b border-[#F1F1F4] transition-colors duration-150 last:border-0 hover:bg-[#F7F9FC]"
+                          >
+                            <td className="relative whitespace-nowrap py-3 pr-3 pl-5">
+                              {/* Status-coloured accent that grows in on row hover */}
+                              <span
+                                aria-hidden
+                                className="absolute inset-y-2 left-0 w-[3px] scale-y-0 rounded-r-full transition-transform duration-200 ease-out group-hover:scale-y-100"
+                                style={{ background: theme.color }}
+                              />
+                              <span className="inline-flex items-center gap-1.5 text-[12px] font-medium tabular-nums text-[#71717A] transition-colors duration-150 group-hover:text-[#3F3F46]">
+                                <PriorityIcon priority={t.priority} size={13} />
                                 {t.ticketKey}
                               </span>
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-3 py-3">
                               <button
                                 type="button"
                                 onClick={() => openTicket(t)}
-                                className="cursor-pointer text-left font-semibold text-[#09090B] transition hover:text-[#18181B]"
+                                className="cursor-pointer text-left text-[13.5px] leading-snug font-medium text-[#18181B] transition-colors duration-150 hover:text-[#2563EB]"
                               >
                                 {t.title}
+                                <ArrowUpRight
+                                  size={14}
+                                  aria-hidden
+                                  className="ml-1 inline -translate-x-1 align-[-2px] text-[#2563EB] opacity-0 transition-all duration-200 group-hover:translate-x-0 group-hover:opacity-100"
+                                />
                               </button>
                               {t.clientEditable === false && (
-                                <Lock size={13} className="ml-1.5 inline text-[#7F5F01]" aria-label="Locked for client" />
+                                <Lock size={12} className="ml-1.5 inline text-[#B45309]" aria-label="Locked for client" />
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-[#52525B]">
-                              <span className="inline-flex items-center gap-1.5">
-                                <span className="h-2 w-2 rounded-full" style={{ background: avatarColor(t.clientName) }} />
+                            <td className="whitespace-nowrap px-3 py-3 text-[#52525B]">
+                              <span className="inline-flex items-center gap-2">
+                                <span className="h-1.5 w-1.5 rounded-full" style={{ background: avatarColor(t.clientName) }} />
                                 {t.clientName}
                               </span>
                             </td>
-                            <td className="px-4 py-3">
-                              <select
-                                value={t.list}
-                                disabled={saving}
-                                aria-label={`Status of ${t.ticketKey}`}
-                                onChange={(e) =>
-                                  mutateTicket(t.boardId, {
-                                    action: "move",
-                                    cardId: t.id,
-                                    list: e.target.value,
-                                  })
-                                }
-                                className="cursor-pointer rounded-md border-2 border-transparent px-2 py-1 text-xs font-bold uppercase tracking-wide outline-none transition focus:border-[#388BFF] disabled:opacity-60"
-                                style={{ background: theme.soft, color: theme.text }}
-                              >
-                                {t.boardLists.map((l) => (
-                                  <option key={l} value={l}>
-                                    {l}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="px-4 py-3">
-                              <div className="flex items-center gap-2">
-                                {t.assignee ? (
-                                  <Avatar name={t.assignee.name} size={26} />
-                                ) : (
-                                  <span className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full border-2 border-dashed border-[#B3B9C4] text-[#A1A1AA]">
-                                    <UserIcon size={12} />
-                                  </span>
-                                )}
+                            <td className="px-3 py-3">
+                              <span className="relative inline-flex items-center">
+                                <span
+                                  aria-hidden
+                                  className="pointer-events-none absolute left-2.5 h-1.5 w-1.5 rounded-full"
+                                  style={{ background: theme.color }}
+                                />
                                 <select
-                                  value={t.assignee?.userId || ""}
+                                  value={t.list}
                                   disabled={saving}
-                                  aria-label={`Assignee of ${t.ticketKey}`}
+                                  aria-label={`Status of ${t.ticketKey}`}
                                   onChange={(e) =>
                                     mutateTicket(t.boardId, {
-                                      action: "assign",
+                                      action: "move",
                                       cardId: t.id,
-                                      assigneeId: e.target.value || null,
+                                      list: e.target.value,
                                     })
                                   }
-                                  className="max-w-40 cursor-pointer rounded-md border-2 border-transparent bg-transparent px-1.5 py-1 text-sm text-[#09090B] outline-none transition hover:bg-[#F4F4F5] focus:border-[#388BFF] disabled:opacity-60"
+                                  className="cursor-pointer appearance-none rounded-full py-1 pr-7 pl-6 text-[12px] font-medium outline-none transition duration-150 hover:brightness-[0.97] focus-visible:ring-2 focus-visible:ring-[#93C5FD] disabled:opacity-60 [&>option]:bg-white [&>option]:text-[#18181B]"
+                                  style={{
+                                    background: theme.soft,
+                                    color: theme.text,
+                                    boxShadow: `inset 0 0 0 1px ${theme.color}40`,
+                                  }}
                                 >
-                                  <option value="">Unassigned</option>
-                                  {data.users.map((u) => (
-                                    <option key={u.id} value={u.id}>
-                                      {u.name}
+                                  {t.boardLists.map((l) => (
+                                    <option key={l} value={l}>
+                                      {l}
                                     </option>
                                   ))}
                                 </select>
+                                <ChevronDown
+                                  size={12}
+                                  aria-hidden
+                                  className="pointer-events-none absolute right-2.5"
+                                  style={{ color: theme.text }}
+                                />
+                              </span>
+                            </td>
+                            <td className="px-3 py-3">
+                              <div className="flex items-center gap-2">
+                                {t.assignee ? (
+                                  <Avatar name={t.assignee.name} size={22} />
+                                ) : (
+                                  <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border border-dashed border-[#C4C9D2] text-[#A1A1AA]">
+                                    <UserIcon size={11} />
+                                  </span>
+                                )}
+                                <span className="relative inline-flex items-center">
+                                  <select
+                                    value={t.assignee?.userId || ""}
+                                    disabled={saving}
+                                    aria-label={`Assignee of ${t.ticketKey}`}
+                                    onChange={(e) =>
+                                      mutateTicket(t.boardId, {
+                                        action: "assign",
+                                        cardId: t.id,
+                                        assigneeId: e.target.value || null,
+                                      })
+                                    }
+                                    title={t.assignee?.name || "Unassigned"}
+                                    className={`w-44 max-w-44 cursor-pointer appearance-none truncate rounded-md py-1 pr-6 pl-1.5 text-[13px] outline-none transition-colors duration-150 hover:bg-[#EEF1F5] focus-visible:ring-2 focus-visible:ring-[#93C5FD] disabled:opacity-60 [&>option]:text-[#18181B] ${
+                                      t.assignee ? "text-[#27272A]" : "text-[#A1A1AA]"
+                                    }`}
+                                  >
+                                    <option value="">Unassigned</option>
+                                    {data.users.map((u) => (
+                                      <option key={u.id} value={u.id}>
+                                        {u.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <ChevronDown
+                                    size={12}
+                                    aria-hidden
+                                    className="pointer-events-none absolute right-1.5 text-[#A1A1AA] opacity-0 transition-opacity duration-150 group-hover:opacity-100"
+                                  />
+                                </span>
                               </div>
                             </td>
-                            <td className="px-4 py-3">
+                            <td className="px-3 py-3">
                               {t.dueLabel || t.dueDate ? (
                                 <DueChip dueDate={t.dueDate} dueLabel={t.dueLabel} today={today} isDone={isDoneList(t.list)} />
                               ) : (
-                                <span className="text-[#A1A1AA]">—</span>
+                                <span className="text-[#D4D4D8]">—</span>
                               )}
                             </td>
-                            <td className="whitespace-nowrap px-4 py-3 text-[#71717A]">
+                            <td className="whitespace-nowrap py-3 pr-5 pl-3 text-[12px] tabular-nums">
                               <span className="inline-flex items-center gap-3">
-                                <span className="inline-flex items-center gap-1">
-                                  <MessageSquare size={14} /> {t.comments?.length || 0}
-                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    // Open the issue scrolled to its latest comment.
+                                    const latest = [...(t.comments || [])]
+                                      .filter((c) => !c.parentId)
+                                      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+                                    openTicket(t, latest?.id);
+                                  }}
+                                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 -mx-1.5 transition-colors duration-150 hover:bg-[#EEF1F5] hover:text-[#2563EB] ${
+                                    commentCount > 0 ? "text-[#52525B]" : "text-[#C4C4CC]"
+                                  }`}
+                                  title={commentCount > 0 ? "Open comments" : "No comments yet"}
+                                  aria-label={`${commentCount} ${commentCount === 1 ? "comment" : "comments"} on ${t.ticketKey}`}
+                                >
+                                  <MessageSquare size={13} /> {commentCount}
+                                </button>
                                 {totalMins > 0 && (
-                                  <span className="inline-flex items-center gap-1">
-                                    <Timer size={14} /> {formatMinutes(totalMins)}
+                                  <span className="inline-flex items-center gap-1 text-[#52525B]" title="Time logged">
+                                    <Timer size={13} /> {formatMinutes(totalMins)}
                                   </span>
                                 )}
                               </span>
                             </td>
-                          </tr>
+                          </motion.tr>
                         );
                       })
                     )}
@@ -2935,11 +3329,228 @@ export default function AdminPanelPage() {
                   setSelectedTicketKey(null);
                   setHighlightCommentId(null);
                 }}
-                onMutate={(payload) => mutateTicket(selectedTicket.boardId, payload)}
+                onMutate={async (payload) => {
+                  await mutateTicket(selectedTicket.boardId, payload);
+                }}
               />
             </motion.aside>
           </>
         )}
+      </AnimatePresence>
+
+      {/* ============================ CREATE ISSUE POPUP ============================ */}
+      <AnimatePresence>
+        {createDraft && data && (() => {
+          const d = createDraft;
+          const board = data.boards.find((b) => b.boardId === d.boardId);
+          const boardLists = board?.lists || [];
+          const people = usersForBoard(d.boardId);
+          const set = (patch: Partial<CreateDraft>) => setCreateDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+          return (
+            <motion.div
+              key="create-issue"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="fixed inset-0 z-[70] flex items-end justify-center bg-[#0B1220]/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setCreateDraft(null);
+              }}
+            >
+              <motion.form
+                initial={{ opacity: 0, y: 24, scale: 0.97 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 16, scale: 0.98 }}
+                transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                onSubmit={submitCreateDraft}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="admin-create-issue-title"
+                data-lenis-prevent
+                className="max-h-[92vh] w-full max-w-xl overflow-y-auto overscroll-contain rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl"
+              >
+                <div className="flex items-center justify-between border-b border-[#EDEDF0] px-6 py-4">
+                  <div className="flex items-center gap-2.5">
+                    <IconBadge color="#2563EB" soft="#EFF6FF">
+                      <Plus size={18} />
+                    </IconBadge>
+                    <div>
+                      <h2 id="admin-create-issue-title" className="text-[15px] font-semibold text-[#18181B]">
+                        Create issue
+                      </h2>
+                      <p className="text-xs text-[#71717A]">Review the details, then create.</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCreateDraft(null)}
+                    aria-label="Close"
+                    className="cursor-pointer rounded-lg p-2 text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#18181B]"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="space-y-5 px-6 py-5">
+                  <Field label="Summary" required>
+                    <input
+                      type="text"
+                      value={d.title}
+                      onChange={(e) => set({ title: e.target.value })}
+                      placeholder="What needs to be done?"
+                      required
+                      autoFocus
+                      className={`${createInputClass} text-[15px]`}
+                    />
+                  </Field>
+
+                  <Field label="Description">
+                    <DescriptionEditor value={d.description} onChange={(v) => set({ description: v })} />
+                  </Field>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Field label="Client board">
+                      <select
+                        value={d.boardId}
+                        onChange={(e) => {
+                          const nextLists = data.boards.find((b) => b.boardId === e.target.value)?.lists || [];
+                          const stillAllowed = usersForBoard(e.target.value).some((u) => u.id === d.assigneeId);
+                          set({
+                            boardId: e.target.value,
+                            list: nextLists.includes(d.list) ? d.list : nextLists[0] || d.list,
+                            assigneeId: stillAllowed ? d.assigneeId : "",
+                          });
+                        }}
+                        className={`${createInputClass} cursor-pointer`}
+                      >
+                        {data.boards.map((b) => (
+                          <option key={b.boardId} value={b.boardId}>
+                            {b.clientName}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Status">
+                      <select
+                        value={d.list}
+                        onChange={(e) => set({ list: e.target.value })}
+                        className={`${createInputClass} cursor-pointer`}
+                      >
+                        {boardLists.map((l) => (
+                          <option key={l} value={l}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+
+                  <Field label="Assignee">
+                    <select
+                      value={d.assigneeId}
+                      onChange={(e) => set({ assigneeId: e.target.value })}
+                      className={`${createInputClass} cursor-pointer`}
+                    >
+                      <option value="">Unassigned</option>
+                      {people.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.name} ({u.role === "admin" ? "Team" : "Client"})
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+
+                  <Field label="Priority">
+                    <div className="grid grid-cols-4 gap-2">
+                      {(["Low", "Medium", "High", "Urgent"] as const).map((p) => {
+                        const meta = PRIORITY[p];
+                        const active = d.priority === p;
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => set({ priority: p })}
+                            aria-pressed={active}
+                            className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[13px] font-medium transition"
+                            style={
+                              active
+                                ? { borderColor: meta.color, background: meta.soft, color: meta.color }
+                                : { borderColor: "#E4E4E7", color: "#52525B" }
+                            }
+                          >
+                            <meta.Icon size={15} strokeWidth={2.5} style={{ color: meta.color }} />
+                            {p}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </Field>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <Field label="Due date">
+                      <input
+                        type="date"
+                        value={d.dueDate}
+                        onChange={(e) => set({ dueDate: e.target.value })}
+                        className={createInputClass}
+                      />
+                    </Field>
+                    <Field label="Milestone name">
+                      <input
+                        type="text"
+                        value={d.dueLabel}
+                        onChange={(e) => set({ dueLabel: e.target.value })}
+                        placeholder="e.g. UAT, Launch"
+                        className={createInputClass}
+                      />
+                    </Field>
+                  </div>
+
+                  <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#E4E4E7] px-4 py-3 transition hover:bg-[#FAFAFA]">
+                    <span>
+                      <span className="block text-sm font-medium text-[#18181B]">Client can edit</span>
+                      <span className="block text-xs text-[#71717A]">Turn off to lock this issue for the client.</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={d.clientEditable}
+                      onChange={(e) => set({ clientEditable: e.target.checked })}
+                      className="h-5 w-5 cursor-pointer accent-[#18181B]"
+                    />
+                  </label>
+                </div>
+
+                <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-[#EDEDF0] bg-white px-6 py-4">
+                  {errorMsg ? (
+                    <span className="text-xs text-[#B91C1C]" role="alert">
+                      {errorMsg}
+                    </span>
+                  ) : (
+                    <span className="hidden text-xs text-[#71717A] sm:inline">
+                      Press <kbd className="rounded border border-[#E4E4E7] px-1 font-medium">Esc</kbd> to cancel
+                    </span>
+                  )}
+                  <div className="ml-auto flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCreateDraft(null)}
+                      className="cursor-pointer rounded-lg px-4 py-2 text-sm font-medium text-[#52525B] transition hover:bg-[#F4F4F5]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving || !d.title.trim()}
+                      className="cursor-pointer rounded-lg bg-[#18181B] px-5 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {saving ? "Creating…" : "Create issue"}
+                    </button>
+                  </div>
+                </div>
+              </motion.form>
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
 
       {shareTarget && data?.user && (
@@ -2954,6 +3565,168 @@ export default function AdminPanelPage() {
       )}
 
       {showMcpModal && <ClaudeMcpModal onClose={() => setShowMcpModal(false)} />}
+
+      {boardAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[1px]"
+          onClick={() => !boardActionBusy && setBoardAction(null)}
+        >
+          <motion.div
+            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: 0.18 }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="board-action-title"
+            className="w-full max-w-md rounded-2xl border border-[#E4E4E7] bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <span
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                  boardAction.kind === "delete" ? "bg-[#FEF2F2] text-[#DC2626]" : "bg-[#F4F4F5] text-[#52525B]"
+                }`}
+              >
+                {boardAction.kind === "delete" ? (
+                  <TriangleAlert size={17} />
+                ) : boardAction.kind === "rename" ? (
+                  <PencilLine size={16} />
+                ) : (
+                  <Archive size={17} />
+                )}
+              </span>
+              <div className="min-w-0">
+                <h2 id="board-action-title" className="text-[15px] font-semibold text-[#18181B]">
+                  {boardAction.kind === "delete"
+                    ? "Delete board permanently?"
+                    : boardAction.kind === "rename"
+                    ? "Rename board"
+                    : "Archive this board?"}
+                </h2>
+                <p className="mt-0.5 truncate text-sm text-[#71717A]">{boardAction.clientName}</p>
+              </div>
+            </div>
+
+            {boardAction.kind === "rename" ? (
+              <form
+                id="rename-board-form"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const name = renameText.replace(/\s+/g, " ").trim();
+                  if (!name || name === boardAction.clientName || boardActionBusy) return;
+                  if (await runBoardAction("rename_board", boardAction.boardId, name)) setBoardAction(null);
+                }}
+                className="mt-4"
+              >
+                <label className="block">
+                  <span className="mb-1.5 block text-xs text-[#52525B]">Board name</span>
+                  <input
+                    type="text"
+                    value={renameText}
+                    onChange={(e) => setRenameText(e.target.value)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    maxLength={60}
+                    autoFocus
+                    required
+                    autoComplete="off"
+                    className="h-9 w-full rounded-lg border border-[#E4E4E7] px-3 text-sm text-[#18181B] outline-none transition focus:border-[#93C5FD] focus:ring-2 focus:ring-[#DBEAFE]"
+                  />
+                </label>
+                <p className="mt-2 text-xs text-[#A1A1AA]">
+                  Everyone on the board sees the new name. Links and issue keys stay the same.
+                </p>
+              </form>
+            ) : boardAction.kind === "archive" ? (
+              <ul className="mt-4 space-y-2 rounded-xl bg-[#FAFAFA] px-4 py-3 text-[13px] text-[#52525B]">
+                <li>• Clients lose access, and its invite and share links stop working.</li>
+                <li>• It leaves the sidebar, dashboard, issue lists and reports.</li>
+                <li>
+                  •{" "}
+                  {boardAction.totalCards === 0
+                    ? "Everything on it is kept, read-only."
+                    : `Its ${boardAction.totalCards} open ${boardAction.totalCards === 1 ? "issue is" : "issues are"} kept, with all comments and history, read-only.`}
+                </li>
+                <li>• You can restore it any time from <span className="font-medium text-[#18181B]">Archived boards</span>. Invite links stay revoked.</li>
+              </ul>
+            ) : (
+              <>
+                <div className="mt-4 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13px] text-[#991B1B]">
+                  This deletes <strong className="font-semibold">{boardAction.totalCards}</strong>{" "}
+                  {boardAction.totalCards === 1 ? "issue" : "issues"} and{" "}
+                  <strong className="font-semibold">{boardAction.totalComments}</strong>{" "}
+                  {boardAction.totalComments === 1 ? "comment" : "comments"}, with all history and time logs, its
+                  invites and notifications, and everyone&apos;s access. <strong className="font-semibold">This can&apos;t be undone.</strong>
+                </div>
+                <label className="mt-4 block">
+                  <span className="mb-1.5 block text-xs text-[#52525B]">
+                    Type <span className="font-semibold text-[#18181B]">{boardAction.clientName}</span> to confirm
+                  </span>
+                  <input
+                    type="text"
+                    value={deleteConfirmText}
+                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    autoFocus
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-9 w-full rounded-lg border border-[#E4E4E7] px-3 text-sm text-[#18181B] outline-none transition focus:border-[#FCA5A5] focus:ring-2 focus:ring-[#FEE2E2]"
+                  />
+                </label>
+              </>
+            )}
+
+            {boardActionError && <p className="mt-3 text-xs text-[#DC2626]">{boardActionError}</p>}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={boardActionBusy}
+                onClick={() => setBoardAction(null)}
+                className="h-9 cursor-pointer rounded-lg border border-[#E4E4E7] bg-white px-3 text-xs font-medium text-[#52525B] hover:bg-[#FAFAFA] disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              {boardAction.kind === "rename" ? (
+                <button
+                  type="submit"
+                  form="rename-board-form"
+                  disabled={
+                    boardActionBusy ||
+                    !renameText.trim() ||
+                    renameText.replace(/\s+/g, " ").trim() === boardAction.clientName
+                  }
+                  className="h-9 cursor-pointer rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {boardActionBusy ? "Saving…" : "Save name"}
+                </button>
+              ) : boardAction.kind === "archive" ? (
+                <button
+                  type="button"
+                  disabled={boardActionBusy}
+                  autoFocus
+                  onClick={async () => {
+                    if (await runBoardAction("archive_board", boardAction.boardId)) setBoardAction(null);
+                  }}
+                  className="h-9 cursor-pointer rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-[#27272A] disabled:opacity-50"
+                >
+                  {boardActionBusy ? "Archiving…" : "Archive board"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={boardActionBusy || deleteConfirmText.trim() !== boardAction.clientName.trim()}
+                  onClick={async () => {
+                    if (await runBoardAction("delete_board", boardAction.boardId, deleteConfirmText.trim()))
+                      setBoardAction(null);
+                  }}
+                  className="h-9 cursor-pointer rounded-lg bg-[#DC2626] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#B91C1C] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {boardActionBusy ? "Deleting…" : "Delete permanently"}
+                </button>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
 
       {createBoardOpen && (
         <div
@@ -3202,6 +3975,157 @@ function LinkButton({ children, onClick }: { children: ReactNode; onClick: () =>
   );
 }
 
+/**
+ * "Assign" button for an unassigned issue: opens a small menu with "Assign to me" first,
+ * then everyone who can be assigned on that board. Rendered with fixed positioning so the
+ * scrollable attention list doesn't clip it.
+ */
+function AssignMenu({
+  ticketKey,
+  users,
+  currentUserId,
+  disabled,
+  onAssign,
+}: {
+  ticketKey: string;
+  users: { id: string; name: string; role: "admin" | "client" }[];
+  currentUserId: string | null;
+  disabled?: boolean;
+  onAssign: (userId: string) => void;
+}) {
+  const [pos, setPos] = useState<{ top: number; right: number; up: boolean } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const open = pos !== null;
+  const me = currentUserId ? users.find((u) => u.id === currentUserId) : undefined;
+  const others = users.filter((u) => u.id !== currentUserId);
+
+  function toggle() {
+    if (open) return setPos(null);
+    const r = btnRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const up = window.innerHeight - r.bottom < 280;
+    setPos({ top: up ? r.top - 6 : r.bottom + 6, right: window.innerWidth - r.right, up });
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setPos(null);
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!menuRef.current?.contains(target) && !btnRef.current?.contains(target)) close();
+    };
+    // Capture phase + preventDefault so a surrounding panel doesn't also react to this Escape.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      close();
+      btnRef.current?.focus();
+    };
+    const onScroll = (e: Event) => {
+      if (!menuRef.current?.contains(e.target as Node)) close();
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
+
+  function pick(id: string) {
+    setPos(null);
+    onAssign(id);
+  }
+
+  const itemClass =
+    "flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13px] text-[#27272A] transition-colors duration-150 hover:bg-[#F4F6FA] focus-visible:bg-[#F4F6FA] focus-visible:outline-none";
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        disabled={disabled}
+        onClick={toggle}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Assign ${ticketKey}`}
+        title="Assign"
+        className={`flex h-8 w-8 cursor-pointer items-center justify-center gap-1 rounded-full border border-dashed bg-white text-xs font-medium transition-colors duration-150 disabled:cursor-wait disabled:opacity-50 sm:h-7 sm:w-auto sm:pr-2 sm:pl-2 ${
+          open
+            ? "border-solid border-[#93C5FD] bg-[#EFF6FF] text-[#1D4ED8]"
+            : "border-[#C4C9D2] text-[#52525B] hover:border-solid hover:border-[#93C5FD] hover:bg-[#F5F8FF] hover:text-[#1D4ED8]"
+        }`}
+      >
+        <UserPlus size={14} className="shrink-0" />
+        <span className="hidden sm:inline">Assign</span>
+        <ChevronDown
+          size={12}
+          className={`hidden shrink-0 transition-transform duration-200 sm:inline ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+      {typeof document !== "undefined" &&
+        createPortal(
+      <AnimatePresence>
+        {pos && (
+          <motion.div
+            ref={menuRef}
+            role="menu"
+            aria-label={`Assign ${ticketKey}`}
+            initial={{ opacity: 0, y: pos.up ? 4 : -4, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: pos.up ? 4 : -4, scale: 0.98 }}
+            transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+            className="fixed z-[80] w-60 rounded-xl border border-[#E4E4E7] bg-white p-1.5 shadow-[0_12px_32px_-8px_rgba(16,24,40,0.18)]"
+            style={{
+              right: pos.right,
+              ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }),
+              transformOrigin: pos.up ? "bottom right" : "top right",
+            }}
+            data-lenis-prevent
+          >
+            {me && (
+              <>
+                <button type="button" role="menuitem" onClick={() => pick(me.id)} className={itemClass}>
+                  <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-[#EFF6FF] text-[#2563EB]">
+                    <UserPlus size={12} />
+                  </span>
+                  <span className="font-medium text-[#1D4ED8]">Assign to me</span>
+                </button>
+                {others.length > 0 && <div className="my-1 h-px bg-[#F1F1F4]" />}
+              </>
+            )}
+            {others.length > 0 && (
+              <p className="px-2 pt-1 pb-1 text-[11px] font-medium uppercase tracking-[0.06em] text-[#A1A1AA]">
+                Assign to
+              </p>
+            )}
+            <div className="max-h-56 overflow-y-auto overscroll-contain">
+              {others.map((u) => (
+                <button key={u.id} type="button" role="menuitem" onClick={() => pick(u.id)} className={itemClass}>
+                  <Avatar name={u.name} size={22} />
+                  <span className="min-w-0 flex-1 truncate">{u.name}</span>
+                  <span className="shrink-0 text-[11px] text-[#A1A1AA]">{u.role === "admin" ? "Team" : "Client"}</span>
+                </button>
+              ))}
+            </div>
+            {!me && others.length === 0 && (
+              <p className="px-2 py-2 text-[13px] text-[#71717A]">No one has access to this board yet.</p>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>,
+          document.body
+        )}
+    </>
+  );
+}
+
 function FilterSelect({
   value,
   onChange,
@@ -3219,9 +4143,9 @@ function FilterSelect({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label={label}
-      className={`cursor-pointer rounded-full border-2 px-3 py-1.5 text-sm font-medium outline-none transition focus:border-[#388BFF] ${active
-        ? "border-[#18181B] bg-[#F4F4F5] text-[#27272A]"
-        : "border-[#E4E4E7] bg-white text-[#52525B] hover:bg-[#FAFAFA]"
+      className={`h-8 cursor-pointer rounded-lg border px-2.5 text-[13px] outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${active
+        ? "border-[#BFDBFE] bg-[#EFF6FF] font-medium text-[#1D4ED8]"
+        : "border-[#E4E4E7] bg-white text-[#3F3F46] hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
         }`}
     >
       {children}
@@ -3242,14 +4166,14 @@ function ToggleChip({
 }) {
   const on =
     tone === "red"
-      ? "border-[#C9372C] bg-[#FFECEB] text-[#AE2E24]"
-      : "border-[#8270DB] bg-[#F4F4F5] text-[#3F3F46]";
+      ? "border-[#FECACA] bg-[#FEF2F2] font-medium text-[#B91C1C]"
+      : "border-[#DDD6FE] bg-[#F5F3FF] font-medium text-[#6D28D9]";
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`flex cursor-pointer items-center gap-1.5 rounded-full border-2 px-3 py-1.5 text-sm font-medium transition ${active ? on : "border-[#E4E4E7] bg-white text-[#52525B] hover:bg-[#FAFAFA]"
+      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[13px] transition-colors duration-150 ${active ? on : "border-[#E4E4E7] bg-white text-[#3F3F46] hover:border-[#D4D4D8] hover:bg-[#FAFAFA]"
         }`}
     >
       {children}
@@ -3308,7 +4232,7 @@ function ReasonChip({ reason, item }: { reason: AttentionReason; item: Attention
     reason === "new" ? Inbox : reason === "unassigned" ? UserIcon : AlarmClock;
   return (
     <span
-      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold"
+      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium"
       style={{ background: meta.soft, color: meta.color }}
     >
       <Icon size={12} strokeWidth={2.5} />

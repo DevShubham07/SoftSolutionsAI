@@ -83,6 +83,21 @@ export interface BoardData {
   lists: string[];
   cards: BoardCard[];
   members?: BoardMember[];
+  /** Archived boards are read-only, hidden from clients, Claude (MCP) and invite links. */
+  archived?: boolean;
+  archivedAt?: string | null;
+  archivedBy?: string | null;
+}
+
+/** Filter that matches boards that are not archived (older docs have no flag). */
+const NOT_ARCHIVED = { archived: { $ne: true } } as const;
+
+function archivedBoardError() {
+  const err = new Error("This board is archived. Restore it before making changes.") as Error & {
+    status?: number;
+  };
+  err.status = 409;
+  return err;
 }
 
 export interface BoardInvite {
@@ -261,13 +276,15 @@ export async function listAssignableUsers(boardId?: string | null): Promise<Assi
 export async function listClientBoards(): Promise<{ boardId: string; clientName: string }[]> {
   const { boards, users } = await getCollections();
   const boardDocs = await boards
-    .find({}, { projection: { _id: 0, boardId: 1, clientName: 1 } })
+    .find(NOT_ARCHIVED, { projection: { _id: 0, boardId: 1, clientName: 1 } })
     .sort({ clientName: 1 })
     .toArray();
 
   if (boardDocs.length > 0) {
     return boardDocs.map((b) => ({ boardId: b.boardId, clientName: b.clientName }));
   }
+  // Every board archived: don't fall back to the legacy user-derived list.
+  if ((await boards.countDocuments({}, { limit: 1 })) > 0) return [];
 
   const clientUsers = await users
     .find({ role: "client", boardId: { $ne: null } }, { projection: { _id: 0, boardId: 1, name: 1 } })
@@ -310,13 +327,16 @@ export async function createBoard(board: BoardData): Promise<void> {
 
 export async function updateBoardWithRetry(
   boardId: string,
-  mutator: (current: BoardData | null) => BoardData | Promise<BoardData>
+  mutator: (current: BoardData | null) => BoardData | Promise<BoardData>,
+  options: { allowArchived?: boolean } = {}
 ): Promise<BoardData> {
   const { boards } = await getCollections();
   const maxAttempts = 3;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const current = await boards.findOne({ boardId }, { projection: { _id: 0 } });
+    // Every write path (cards, lists, MCP) goes through here, so this one check keeps archived boards read-only.
+    if (current?.archived && !options.allowArchived) throw archivedBoardError();
     const currentVersion = current?.version ?? 0;
     const updated = await mutator(current);
 
@@ -463,7 +483,7 @@ export async function listUserBoards(user: {
   if (idSet.size > 0) or.push({ boardId: { $in: Array.from(idSet) } });
 
   const docs = await boards
-    .find({ $or: or }, { projection: { _id: 0, boardId: 1, clientName: 1 } })
+    .find({ $or: or, ...NOT_ARCHIVED }, { projection: { _id: 0, boardId: 1, clientName: 1 } })
     .sort({ clientName: 1 })
     .toArray();
   return docs.map((b) => ({ boardId: b.boardId, clientName: b.clientName }));
@@ -476,7 +496,7 @@ export async function listUserBoardsFull(user: {
   boardId: string | null;
 }): Promise<BoardData[]> {
   if (user.role === "admin") {
-    return listAllBoards();
+    return (await listAllBoards()).filter((b) => !b.archived);
   }
   const { boards, users } = await getCollections();
   const dbUser = await users.findOne({ id: user.userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } });
@@ -488,7 +508,7 @@ export async function listUserBoardsFull(user: {
   if (idSet.size > 0) or.push({ boardId: { $in: Array.from(idSet) } });
 
   return boards
-    .find({ $or: or }, { projection: { _id: 0 } })
+    .find({ $or: or, ...NOT_ARCHIVED }, { projection: { _id: 0 } })
     .sort({ clientName: 1 })
     .toArray();
 }
@@ -500,10 +520,13 @@ export async function userCanAccessBoard(
 ): Promise<boolean> {
   if (user.role === "admin") return true;
   const { boards, users } = await getCollections();
-  const [board, dbUser] = await Promise.all([
+  const [board, dbUser, archived] = await Promise.all([
     boards.findOne({ boardId, "members.userId": user.userId }, { projection: { _id: 1 } }),
     users.findOne({ id: user.userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } }),
+    boards.findOne({ boardId, archived: true }, { projection: { _id: 1 } }),
   ]);
+  // Clients lose all access to an archived board until an admin restores it.
+  if (archived) return false;
   if (board) return true;
   if (dbUser?.boardId === boardId) return true;
   return Boolean(dbUser?.boardIds?.includes(boardId));
@@ -572,7 +595,7 @@ export async function addMemberToBoard(
         },
       ],
     };
-  });
+  }, { allowArchived: true });
 
   const dbUser = await users.findOne({ id: user.id }, { projection: { _id: 0, boardId: 1 } });
   const setFields: Record<string, unknown> = {};
@@ -595,7 +618,7 @@ export async function removeMemberFromBoard(boardId: string, userId: string): Pr
       updatedAt: now,
       members: (board.members || []).filter((m) => m.userId !== userId),
     };
-  });
+  }, { allowArchived: true });
 
   const dbUser = await users.findOne({ id: userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } });
   await users.updateOne({ id: userId }, { $pull: { boardIds: boardId } });
@@ -649,6 +672,82 @@ export async function revokeInviteById(boardId: string, inviteId: string): Promi
 export async function revokeShareLinksForBoard(boardId: string): Promise<void> {
   const { invites } = await getCollections();
   await invites.updateMany({ boardId, email: null, revoked: { $ne: true } }, { $set: { revoked: true } });
+}
+
+// ---------------------------------------------------------------------------
+// Archiving & deleting boards (admin only; callers check the role)
+// ---------------------------------------------------------------------------
+
+/** Archives or restores a board. Archiving also revokes its invite and share links. */
+export async function setBoardArchived(
+  boardId: string,
+  archived: boolean,
+  actorName: string
+): Promise<BoardData> {
+  const { invites } = await getCollections();
+  const now = new Date().toISOString();
+  const saved = await updateBoardWithRetry(
+    boardId,
+    (board) => {
+      if (!board) {
+        const err = new Error("Board not found") as Error & { status?: number };
+        err.status = 404;
+        throw err;
+      }
+      return {
+        ...board,
+        archived,
+        archivedAt: archived ? now : null,
+        archivedBy: archived ? actorName : null,
+        updatedAt: now,
+      };
+    },
+    { allowArchived: true }
+  );
+  if (archived) {
+    // Share links stay reusable after first use, so revoke every live invite, used or not.
+    await invites.updateMany({ boardId, revoked: { $ne: true } }, { $set: { revoked: true } });
+  }
+  return saved;
+}
+
+/**
+ * Permanently deletes an archived board: the board document (with all its issues, comments,
+ * history and time logs), its invites and notifications, and every user's access to it.
+ */
+export async function deleteArchivedBoard(boardId: string): Promise<{ cards: number }> {
+  const { boards, invites, notifications, users } = await getCollections();
+  const board = await boards.findOne({ boardId }, { projection: { _id: 0, archived: 1, cards: 1 } });
+  if (!board) {
+    const err = new Error("Board not found") as Error & { status?: number };
+    err.status = 404;
+    throw err;
+  }
+  if (!board.archived) {
+    const err = new Error("Archive the board before deleting it permanently") as Error & { status?: number };
+    err.status = 409;
+    throw err;
+  }
+
+  const res = await boards.deleteOne({ boardId, archived: true });
+  if (res.deletedCount !== 1) {
+    const err = new Error("Board was restored or changed; nothing was deleted") as Error & { status?: number };
+    err.status = 409;
+    throw err;
+  }
+
+  const affected = await users
+    .find({ $or: [{ boardId }, { boardIds: boardId }] }, { projection: { _id: 0, id: 1, boardId: 1, boardIds: 1 } })
+    .toArray();
+  for (const u of affected) {
+    const remaining = (u.boardIds || []).filter((b) => b !== boardId);
+    await users.updateOne(
+      { id: u.id },
+      { $set: { boardIds: remaining, boardId: u.boardId === boardId ? remaining[0] ?? null : u.boardId } }
+    );
+  }
+  await Promise.all([invites.deleteMany({ boardId }), notifications.deleteMany({ boardId })]);
+  return { cards: (board.cards || []).length };
 }
 
 // ---------------------------------------------------------------------------

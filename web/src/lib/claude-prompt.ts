@@ -25,8 +25,21 @@ export function buildTaskClaudePrompt(input: {
   url?: string;
 }): string {
   const { boardId, boardName, ticketKey, card, url } = input;
+  const ref = ticketKey || card.title;
   const lines = [
-    `# SoftSolutionsAI Task: ${ticketKey ? `${ticketKey} — ` : ""}${card.title}`,
+    // The instruction goes first so Claude acts on it straight away, before the snapshot below.
+    `Let's work on ${ticketKey ? `issue **${ticketKey}**` : "this issue"} from SoftSolutionsAI.`,
+    "",
+    ticketKey
+      ? `1. If the \`softsolutionsai\` connector is available, call \`get_task\` with key \`${ticketKey}\` to load the latest details, comments and history. Otherwise use the snapshot below.`
+      : "1. If the `softsolutionsai` connector is available, call `get_task` with the board and card ID below to load the latest details. Otherwise use the snapshot below.",
+    "2. Summarize what is being asked and anything still unclear.",
+    "3. Propose a short plan, then start on the first step.",
+    `4. Before moving ${ref} to another status or posting a comment on it, ask me first.`,
+    "",
+    "---",
+    "",
+    `# Snapshot: ${ticketKey ? `${ticketKey} — ` : ""}${card.title}`,
     "",
     `- **Board:** ${boardName} (\`${boardId}\`)`,
     `- **Card ID:** \`${card.id}\``,
@@ -49,11 +62,6 @@ export function buildTaskClaudePrompt(input: {
       lines.push(`- **${c.authorName}** (${c.authorRole}): ${c.body}`);
     }
   }
-
-  lines.push(
-    "",
-    "Please help analyze or work on this task. If the `softsolutionsai` MCP server is connected, you can also read or update it using `get_task`, `move_task`, or `add_comment`."
-  );
 
   return lines.join("\n");
 }
@@ -110,7 +118,14 @@ export function buildAdminClaudePrompt(input: {
 }): string {
   const { boards, tickets, url } = input;
   const lines = [
-    "# SoftSolutionsAI Admin Console Summary",
+    "Give me a status report on the SoftSolutionsAI dashboard.",
+    "",
+    "If the `softsolutionsai` connector is available, call `get_dashboard` for live numbers; otherwise use the snapshot below.",
+    "Cover: overall progress, what's overdue, what's due this week, unassigned work, and the 3 things that most need my attention. Then I'll ask follow-up questions.",
+    "",
+    "---",
+    "",
+    "# Snapshot: SoftSolutionsAI Admin Console",
     url ? `Direct Link: ${url}` : "",
     "",
     `Boards: ${boards.length} · Active issues: ${tickets.length}`,
@@ -127,8 +142,6 @@ export function buildAdminClaudePrompt(input: {
         `- **${t.ticketKey} ${t.title}** (${t.clientName}) — ${t.list} · ${t.priority || "Medium"}${t.dueDate ? ` · Due ${t.dueDate}` : ""}`
     ),
     tickets.length > 20 ? `- _…and ${tickets.length - 20} more_` : "",
-    "",
-    "If the `softsolutionsai` MCP server is connected, you can inspect or update any board and task directly.",
   ].filter((l) => l !== undefined);
 
   return lines.join("\n");

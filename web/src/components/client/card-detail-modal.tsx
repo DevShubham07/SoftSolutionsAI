@@ -5,8 +5,10 @@ import {
   AlignLeft,
   Archive,
   ArchiveRestore,
+  ArrowUpDown,
   CalendarDays,
   Check,
+  ChevronDown,
   Flag,
   History,
   Layers,
@@ -22,8 +24,9 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from "react";
-import { Avatar, PRIORITY, PriorityIcon, listTheme } from "@/components/client/board-ui";
+import { Avatar, DueChip, PRIORITY, PriorityIcon, listTheme } from "@/components/client/board-ui";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { DescriptionEditor } from "@/components/client/description-editor";
 import { buildTaskClaudePrompt } from "@/lib/claude-prompt";
 import { issueShareUrl } from "@/lib/client-links";
 import type { AssignableUser, BoardCard, CardComment } from "@/lib/client-storage";
@@ -77,7 +80,7 @@ function renderBody(body: string, names: string[]): ReactNode {
   if (!name) return body;
   return (
     <>
-      <span className="rounded bg-[#E9F2FF] px-1 font-semibold text-[#0055CC]">@{name}</span>
+      <span className="rounded bg-[#EFF6FF] px-1 font-medium text-[#1D4ED8]">@{name}</span>
       {body.slice(name.length + 1)}
     </>
   );
@@ -86,10 +89,16 @@ function renderBody(body: string, names: string[]): ReactNode {
 const SPRING = { type: "spring", stiffness: 520, damping: 40, mass: 0.7 } as const;
 
 const fieldClass =
-  "w-full rounded-lg border-2 border-transparent bg-transparent px-2.5 py-1.5 text-sm text-[#172B4D] outline-none transition hover:bg-[#F1F2F4] focus:border-[#388BFF] focus:bg-white disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent";
+  "w-full rounded-md border border-transparent bg-transparent px-2 py-1.5 text-[13px] text-[#27272A] outline-none transition-colors duration-150 hover:bg-[#F4F4F5] focus:border-[#93C5FD] focus:bg-white focus:ring-2 focus:ring-[#DBEAFE] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent";
 
 const boxClass =
-  "w-full rounded-lg border-2 border-[#DCDFE4] bg-[#F7F8F9] px-3 py-2 text-sm text-[#172B4D] outline-none transition placeholder:text-[#8590A2] hover:bg-[#F1F2F4] focus:border-[#388BFF] focus:bg-white disabled:cursor-not-allowed disabled:opacity-60";
+  "w-full rounded-lg border border-[#E4E4E7] bg-white px-3 py-2 text-[13.5px] text-[#18181B] outline-none transition-colors duration-150 placeholder:text-[#A1A1AA] hover:border-[#D4D4D8] focus:border-[#93C5FD] focus:ring-2 focus:ring-[#DBEAFE] disabled:cursor-not-allowed disabled:bg-[#FAFAFA] disabled:opacity-70";
+
+const primaryBtn =
+  "cursor-pointer rounded-lg bg-[#18181B] px-3.5 py-1.5 text-[13px] font-medium text-white shadow-[0_1px_2px_rgba(16,24,40,0.12)] transition-colors duration-150 hover:bg-[#27272A] disabled:cursor-not-allowed disabled:opacity-50";
+
+const ghostBtn =
+  "cursor-pointer rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#52525B] transition-colors duration-150 hover:bg-[#F4F4F5] hover:text-[#18181B]";
 
 export function CardDetailPanel({
   card,
@@ -146,6 +155,26 @@ export function CardDetailPanel({
       el.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [highlightCommentId, activityTab]);
+
+  // Escape: first leave a focused field (keeps the edit), otherwise close like the X button.
+  // Nested popovers (e.g. Open in Claude) handle Escape in the capture phase and preventDefault.
+  useEffect(() => {
+    if (!onClose) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)
+      ) {
+        el.blur();
+        return;
+      }
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   async function copyShareLink(commentId?: string) {
     const link = issueShareUrl(boardId, card.id, commentId);
@@ -305,34 +334,36 @@ export function CardDetailPanel({
         ref={(el) => {
           commentRefs.current[c.id] = el;
         }}
-        className={`group/comment rounded-xl border transition ${asReply ? "px-3.5 py-2.5" : "px-4 py-3"} ${
-          highlighted ? "border-[#388BFF] bg-[#E9F2FF] ring-2 ring-[#85B8FF]" : "border-[#DCDFE4] bg-white"
+        className={`group/comment rounded-xl border transition-[border-color,box-shadow] duration-150 ${asReply ? "px-3 py-2" : "px-3.5 py-2.5"} ${
+          highlighted
+            ? "border-[#93C5FD] bg-[#EFF6FF] ring-2 ring-[#DBEAFE]"
+            : "border-[#EDEDF0] bg-white hover:border-[#E4E4E7] hover:shadow-[0_1px_3px_rgba(16,24,40,0.06)]"
         }`}
       >
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {asReply && <Avatar name={c.authorName} size={22} />}
-          <span className="text-sm font-semibold text-[#172B4D]">{c.authorName}</span>
+          {asReply && <Avatar name={c.authorName} size={20} />}
+          <span className="text-[13px] font-semibold text-[#18181B]">{c.authorName}</span>
           <RoleTag role={c.authorRole} />
-          <span className="text-xs text-[#626F86]">{formatTime(c.createdAt)}</span>
+          <span className="text-xs text-[#A1A1AA]">{formatTime(c.createdAt)}</span>
           <button
             type="button"
             onClick={() => void copyShareLink(c.id)}
-            className="ml-auto flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold text-[#0C66E4] opacity-0 transition hover:bg-[#E9F2FF] group-hover/comment:opacity-100 focus:opacity-100"
+            className="ml-auto flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[#71717A] opacity-0 transition hover:bg-[#F4F4F5] hover:text-[#18181B] group-hover/comment:opacity-100 focus:opacity-100"
           >
             {copiedKey === c.id ? <Check size={13} /> : <Link2 size={13} />}
             {copiedKey === c.id ? "Copied" : "Link"}
           </button>
         </div>
-        <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[#172B4D]">
+        <p className="mt-1 whitespace-pre-wrap text-[13.5px] leading-relaxed text-[#27272A]">
           {renderBody(c.body, mentionNames)}
         </p>
-        <div className="mt-2 flex items-center gap-1">
+        <div className="mt-1.5 -ml-2 flex items-center gap-1">
           <button
             type="button"
             onClick={() => (asReply && root ? startReply(root, c.authorName) : startReply(c))}
-            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-[#44546F] transition hover:bg-[#F1F2F4] hover:text-[#0C66E4]"
+            className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#18181B]"
           >
-            <Reply size={14} /> Reply
+            <Reply size={13} /> Reply
           </button>
           {!asReply && replyCount > 0 && (
             <button
@@ -345,7 +376,7 @@ export function CardDetailPanel({
                   return next;
                 })
               }
-              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-[#0C66E4] transition hover:bg-[#E9F2FF]"
+              className="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-[#2563EB] transition hover:bg-[#EFF6FF]"
             >
               <MessageSquare size={13} />
               {replyCount} {replyCount === 1 ? "reply" : "replies"}
@@ -364,12 +395,12 @@ export function CardDetailPanel({
     const composing = replyingTo === root.id;
     if (replies.length === 0 && !composing) return null;
     return (
-      <div className="mt-2 ml-4 space-y-2 border-l-2 border-[#DCDFE4] pl-4">
+      <div className="mt-2 ml-3 space-y-2 border-l border-[#E4E4E7] pl-4">
         {!expanded && (
           <button
             type="button"
             onClick={() => setExpandedThreads((cur) => new Set(cur).add(root.id))}
-            className="cursor-pointer rounded-md px-2 py-1 text-xs font-semibold text-[#0C66E4] transition hover:bg-[#E9F2FF]"
+            className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-[#2563EB] transition hover:bg-[#EFF6FF]"
           >
             Show {replies.length - visible.length} earlier{" "}
             {replies.length - visible.length === 1 ? "reply" : "replies"}
@@ -415,11 +446,7 @@ export function CardDetailPanel({
                 className={`${boxClass} min-h-[64px] resize-y bg-white [field-sizing:content]`}
               />
               <div className="flex items-center gap-2 pt-2">
-                <button
-                  type="submit"
-                  disabled={saving || !replyBody.trim()}
-                  className="cursor-pointer rounded-lg bg-[#0C66E4] px-3.5 py-1.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0055CC] disabled:cursor-not-allowed disabled:opacity-50"
-                >
+                <button type="submit" disabled={saving || !replyBody.trim()} className={primaryBtn}>
                   {saving ? "Replying…" : "Reply"}
                 </button>
                 <button
@@ -428,11 +455,11 @@ export function CardDetailPanel({
                     setReplyingTo(null);
                     setReplyBody("");
                   }}
-                  className="cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold text-[#44546F] transition hover:bg-[#F1F2F4]"
+                  className={ghostBtn}
                 >
                   Cancel
                 </button>
-                <span className="ml-auto text-xs text-[#626F86]">Ctrl + Enter to send</span>
+                <span className="ml-auto text-xs text-[#A1A1AA]">Ctrl + Enter to send</span>
               </div>
             </motion.form>
           )}
@@ -486,9 +513,9 @@ export function CardDetailPanel({
   );
 
   const tabs = [
-    { id: "all", label: "All", icon: <Layers size={15} /> },
-    { id: "comments", label: `Comments (${comments.length})`, icon: <MessageSquare size={15} /> },
-    { id: "history", label: "History", icon: <History size={15} /> },
+    { id: "all", label: "All", icon: <Layers size={13} /> },
+    { id: "comments", label: `Comments (${comments.length})`, icon: <MessageSquare size={13} /> },
+    { id: "history", label: "History", icon: <History size={13} /> },
   ] as const;
 
   const emptyText =
@@ -503,19 +530,19 @@ export function CardDetailPanel({
   return (
     <div>
       {/* ============================ HEADER ============================ */}
-      <div className="flex items-center justify-between gap-4 border-b border-[#DCDFE4] pb-4">
-        <nav className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-[#626F86]">
+      <div className="flex items-center justify-between gap-4 border-b border-[#EDEDF0] pb-3">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1.5 text-[13px] text-[#A1A1AA]">
           <span className="hidden sm:inline">Projects</span>
-          <span className="hidden text-[#B3B9C4] sm:inline">/</span>
-          <span className="truncate font-medium text-[#44546F]">{clientName}</span>
-          <span className="text-[#B3B9C4]">/</span>
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-[#F1F2F4] px-2 py-1 text-sm font-semibold text-[#172B4D]">
-            <PriorityIcon priority={card.priority} size={15} />
+          <span className="hidden sm:inline">/</span>
+          <span className="truncate text-[#71717A]">{clientName}</span>
+          <span>/</span>
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-[#EDEDF0] bg-[#FAFAFA] px-2 py-0.5 text-[12.5px] font-medium tabular-nums text-[#3F3F46]">
+            <PriorityIcon priority={card.priority} size={13} />
             {ticketKey || card.id.slice(0, 10)}
           </span>
           {card.archived && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-[#F3F0FF] px-2 py-1 text-xs font-semibold text-[#5E4DB2]">
-              <Archive size={13} /> Archived
+            <span className="inline-flex items-center gap-1 rounded-md bg-[#F5F3FF] px-2 py-0.5 text-xs font-medium text-[#6D28D9]">
+              <Archive size={12} /> Archived
             </span>
           )}
         </nav>
@@ -543,7 +570,7 @@ export function CardDetailPanel({
             label={copiedKey === "task" ? "Link copied" : "Copy link"}
             active={copiedKey === "task"}
           >
-            {copiedKey === "task" ? <Check size={18} /> : <Link2 size={18} />}
+            {copiedKey === "task" ? <Check size={16} /> : <Link2 size={16} />}
           </HeaderButton>
           {userRole === "admin" && (
             <HeaderButton
@@ -553,7 +580,7 @@ export function CardDetailPanel({
               }
               label={card.archived ? "Restore from archive" : "Archive"}
             >
-              {card.archived ? <ArchiveRestore size={18} /> : <Archive size={18} />}
+              {card.archived ? <ArchiveRestore size={16} /> : <Archive size={16} />}
             </HeaderButton>
           )}
           {canDelete && (
@@ -567,26 +594,26 @@ export function CardDetailPanel({
               }}
               label="Delete"
             >
-              <Trash2 size={18} />
+              <Trash2 size={16} />
             </HeaderButton>
           )}
           {onClose && (
             <>
-              <span className="mx-1 h-6 w-px bg-[#DCDFE4]" />
+              <span className="mx-1 h-5 w-px bg-[#E4E4E7]" />
               <HeaderButton onClick={onClose} label="Close (Esc)">
-                <X size={20} />
+                <X size={18} />
               </HeaderButton>
             </>
           )}
         </div>
       </div>
 
-      <div className="mt-5 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,1fr)_320px]">
         {/* ============================ LEFT ============================ */}
-        <div className="min-w-0 space-y-6">
+        <div className="min-w-0 space-y-7">
           {isLockedForClient && (
-            <div className="flex items-start gap-3 rounded-lg border-l-4 border-[#B38600] bg-[#FFF7D6] px-4 py-3 text-sm text-[#7F5F01]">
-              <Lock size={18} className="mt-0.5 shrink-0" />
+            <div className="flex items-start gap-3 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-[13px] text-[#92400E]">
+              <Lock size={16} className="mt-0.5 shrink-0" />
               <span>
                 <strong className="font-semibold">Locked by the team.</strong> You can read the details
                 and add comments, but editing and status changes are turned off.
@@ -600,41 +627,54 @@ export function CardDetailPanel({
             onChange={(e) => setTitle(e.target.value.replace(/\n/g, ""))}
             rows={1}
             aria-label="Issue title"
-            className="-mx-2.5 block w-[calc(100%+1.25rem)] resize-none [field-sizing:content] rounded-lg border-2 border-transparent bg-transparent px-2.5 py-1 text-lg font-semibold leading-snug tracking-tight text-[#09090B] outline-none transition hover:bg-[#F4F4F5] focus:border-[#388BFF] focus:bg-white disabled:cursor-not-allowed disabled:hover:bg-transparent sm:text-xl"
+            className="-mx-2 block w-[calc(100%+1rem)] resize-none [field-sizing:content] rounded-lg border border-transparent bg-transparent px-2 py-1 text-xl font-semibold leading-snug tracking-[-0.01em] text-[#18181B] outline-none transition-colors duration-150 hover:bg-[#F7F7F8] focus:border-[#93C5FD] focus:bg-white focus:ring-2 focus:ring-[#DBEAFE] disabled:cursor-not-allowed disabled:hover:bg-transparent sm:text-[22px]"
           />
 
           {/* Quick facts strip */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="-mt-4 flex flex-wrap items-center gap-1.5">
             <span
-              className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium"
-              style={{ background: statusTheme.soft, color: statusTheme.text }}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium"
+              style={{
+                background: statusTheme.soft,
+                color: statusTheme.text,
+                boxShadow: `inset 0 0 0 1px ${statusTheme.color}40`,
+              }}
             >
-              <span className="h-2 w-2 rounded-full" style={{ background: statusTheme.color }} />
+              <span className="h-1.5 w-1.5 rounded-full" style={{ background: statusTheme.color }} />
               {list}
             </span>
-            <span
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold"
-              style={{ background: PRIORITY[priority].soft, color: PRIORITY[priority].color }}
-            >
-              <PriorityIcon priority={priority} size={14} /> {priority}
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#EDEDF0] bg-white px-2.5 py-0.5 text-xs font-medium text-[#52525B]">
+              <PriorityIcon priority={priority} size={12} /> {priority}
             </span>
+            {dueDate && (
+              <DueChip
+                dueDate={dueDate}
+                dueLabel={dueLabel || null}
+                today={new Date().toISOString().slice(0, 10)}
+                isDone={list.toLowerCase() === "done"}
+              />
+            )}
             {comments.length > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-[#F1F2F4] px-2.5 py-1 text-xs font-semibold text-[#44546F]">
-                <MessageSquare size={13} /> {comments.length}
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#EDEDF0] bg-white px-2.5 py-0.5 text-xs font-medium tabular-nums text-[#52525B]">
+                <MessageSquare size={12} className="text-[#A1A1AA]" /> {comments.length}
               </span>
             )}
           </div>
 
           <section>
-            <SectionTitle icon={<AlignLeft size={17} />}>Description</SectionTitle>
-            <textarea
-              value={description}
-              disabled={isLockedForClient}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={4}
-              placeholder="Add a description — goals, links, acceptance criteria…"
-              className={`${boxClass} min-h-28 resize-y [field-sizing:content] leading-relaxed`}
-            />
+            <SectionTitle icon={<AlignLeft size={15} />}>Description</SectionTitle>
+            {isLockedForClient && !description.trim() ? (
+              <p className="px-3 py-2 text-[13px] text-[#A1A1AA]">No description.</p>
+            ) : (
+              <DescriptionEditor
+                key={card.id}
+                variant="panel"
+                value={description}
+                disabled={isLockedForClient}
+                onChange={setDescription}
+                placeholder="Add a description — goals, links, acceptance criteria…"
+              />
+            )}
           </section>
 
           {/* Unsaved changes bar */}
@@ -646,22 +686,16 @@ export function CardDetailPanel({
                 exit={{ opacity: 0, y: 8, height: 0 }}
                 className="overflow-hidden"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[#E9F2FF] px-4 py-2.5">
-                  <span className="text-sm font-medium text-[#0055CC]">You have unsaved changes</span>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={discardChanges}
-                      className="cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold text-[#44546F] transition hover:bg-white/70"
-                    >
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#DBEAFE] bg-[#F5F8FF] px-4 py-2">
+                  <span className="flex items-center gap-2 text-[13px] font-medium text-[#1D4ED8]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB]" />
+                    Unsaved changes
+                  </span>
+                  <div className="flex gap-1.5">
+                    <button type="button" onClick={discardChanges} className={ghostBtn}>
                       Discard
                     </button>
-                    <button
-                      type="submit"
-                      form={formId}
-                      disabled={saving || !title.trim()}
-                      className="cursor-pointer rounded-lg bg-[#0C66E4] px-4 py-1.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0055CC] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
+                    <button type="submit" form={formId} disabled={saving || !title.trim()} className={primaryBtn}>
                       {saving ? "Saving…" : "Save"}
                     </button>
                   </div>
@@ -673,35 +707,36 @@ export function CardDetailPanel({
           {/* ---------------- Activity ---------------- */}
           <section>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <SectionTitle icon={<History size={17} />} className="mb-0">
+              <SectionTitle icon={<History size={15} />} className="mb-0">
                 Activity
               </SectionTitle>
               <button
                 type="button"
                 onClick={() => setNewestFirst((v) => !v)}
-                className="cursor-pointer rounded-md px-2 py-1 text-sm font-medium text-[#44546F] transition hover:bg-[#F1F2F4]"
+                className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-[#71717A] transition-colors hover:bg-[#F4F4F5] hover:text-[#18181B]"
               >
-                {newestFirst ? "Newest first ↓" : "Oldest first ↑"}
+                <ArrowUpDown size={13} />
+                {newestFirst ? "Newest first" : "Oldest first"}
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="inline-flex rounded-lg bg-[#F4F4F5] p-0.5" role="tablist" aria-label="Activity filter">
               {tabs.map((t) => (
                 <button
                   key={t.id}
                   type="button"
+                  role="tab"
+                  aria-selected={activityTab === t.id}
                   onClick={() => setActivityTab(t.id)}
-                  className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs transition-colors ${
-                    activityTab === t.id
-                      ? "font-semibold text-[#09090B]"
-                      : "bg-[#FAFAFA] font-medium text-[#52525B] hover:bg-[#F4F4F5]"
+                  className={`relative flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    activityTab === t.id ? "text-[#18181B]" : "text-[#71717A] hover:text-[#18181B]"
                   }`}
                 >
                   {activityTab === t.id && (
                     <motion.span
                       layoutId={`detail-tab-${card.id}`}
                       transition={SPRING}
-                      className="absolute inset-0 rounded-full bg-[#E4E4E7]"
+                      className="absolute inset-0 rounded-md bg-white shadow-[0_1px_2px_rgba(16,24,40,0.1)]"
                     />
                   )}
                   <span className="relative">{t.icon}</span>
@@ -713,8 +748,8 @@ export function CardDetailPanel({
             {/* Composer */}
             {(activityTab === "all" || activityTab === "comments") && (
               <form onSubmit={handleCommentSubmit} className="mt-4 flex gap-3">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#E9F2FF] text-[#0C66E4]">
-                  <MessageSquare size={17} />
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F4F4F5] text-[#71717A]">
+                  <MessageSquare size={14} />
                 </span>
                 <div className="min-w-0 flex-1">
                   <textarea
@@ -728,7 +763,7 @@ export function CardDetailPanel({
                     }}
                     placeholder="Add a comment…"
                     rows={2}
-                    className={`${boxClass} resize-y [field-sizing:content] min-h-[72px]`}
+                    className={`${boxClass} resize-y [field-sizing:content] min-h-[64px]`}
                   />
                   <AnimatePresence>
                     {commentBody.trim() && (
@@ -739,26 +774,18 @@ export function CardDetailPanel({
                         className="overflow-hidden"
                       >
                         <div className="flex items-center gap-2 pt-2">
-                          <button
-                            type="submit"
-                            disabled={saving}
-                            className="cursor-pointer rounded-lg bg-[#0C66E4] px-4 py-1.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0055CC] disabled:opacity-50"
-                          >
+                          <button type="submit" disabled={saving} className={primaryBtn}>
                             {saving ? "Posting…" : "Comment"}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setCommentBody("")}
-                            className="cursor-pointer rounded-lg px-3 py-1.5 text-sm font-semibold text-[#44546F] transition hover:bg-[#F1F2F4]"
-                          >
+                          <button type="button" onClick={() => setCommentBody("")} className={ghostBtn}>
                             Cancel
                           </button>
-                          <span className="ml-auto text-xs text-[#626F86]">Ctrl + Enter to post</span>
+                          <span className="ml-auto text-xs text-[#A1A1AA]">Ctrl + Enter to post</span>
                         </div>
                       </motion.div>
                     )}
                   </AnimatePresence>
-                  <p className="mt-1.5 text-xs text-[#626F86]">
+                  <p className="mt-1.5 text-[11.5px] text-[#A1A1AA]">
                     Comments are kept permanently as part of the project history.
                   </p>
                 </div>
@@ -825,25 +852,25 @@ export function CardDetailPanel({
             {/* Timeline */}
             <div className="mt-5">
               {shownItems.length === 0 ? (
-                <div className="flex flex-col items-center py-8 text-center">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F1F2F4] text-[#8590A2]">
-                    <MessageSquare size={20} />
+                <div className="flex flex-col items-center rounded-xl border border-dashed border-[#E4E4E7] py-8 text-center">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F4F4F5] text-[#A1A1AA]">
+                    <MessageSquare size={16} />
                   </span>
-                  <p className="mt-2 text-sm text-[#626F86]">{emptyText}</p>
+                  <p className="mt-2 text-[13px] text-[#71717A]">{emptyText}</p>
                 </div>
               ) : (
-                <ol className="relative space-y-4 before:absolute before:top-2 before:bottom-2 before:left-[17px] before:w-px before:bg-[#DCDFE4]">
+                <ol className="relative space-y-4 before:absolute before:top-3 before:bottom-3 before:left-[13.5px] before:w-px before:bg-[#EDEDF0]">
                   {shownItems.map((item, i) => (
                     <motion.li
                       key={`${activityTab}-${item.id}`}
                       initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: Math.min(i, 10) * 0.025 }}
+                      transition={{ duration: 0.28, delay: Math.min(i, 10) * 0.025, ease: [0.16, 1, 0.3, 1] }}
                       className="relative flex gap-3"
                     >
                       {item.kind === "comment" ? (
                         <>
-                          <Avatar name={item.authorName} size={36} className="relative ring-4 ring-white" />
+                          <Avatar name={item.authorName} size={28} className="relative ring-4 ring-white" />
                           <div className="min-w-0 flex-1">
                             {renderComment(item.comment, false)}
                             {renderThread(item.comment)}
@@ -851,32 +878,32 @@ export function CardDetailPanel({
                         </>
                       ) : item.kind === "worklog" ? (
                         <>
-                          <TimelineDot color="#1F845A" soft="#DCFFF1">
-                            <Timer size={16} />
+                          <TimelineDot color="#15803D" soft="#F0FDF4">
+                            <Timer size={13} />
                           </TimelineDot>
-                          <div className="min-w-0 flex-1 pt-1.5 text-sm">
-                            <p className="text-[#44546F]">
-                              <span className="font-semibold text-[#172B4D]">{item.authorName}</span> logged{" "}
-                              <span className="rounded bg-[#DCFFF1] px-1.5 py-0.5 font-semibold text-[#216E4E]">
+                          <div className="min-w-0 flex-1 pt-1 text-[13px]">
+                            <p className="text-[#52525B]">
+                              <span className="font-medium text-[#18181B]">{item.authorName}</span> logged{" "}
+                              <span className="rounded bg-[#F0FDF4] px-1.5 py-0.5 font-medium text-[#15803D]">
                                 {formatMinutes(item.minutes)}
                               </span>{" "}
                               for {item.workDate}
                             </p>
-                            {item.note && <p className="mt-1 text-[#172B4D]">{item.note}</p>}
-                            <p className="mt-0.5 text-xs text-[#626F86]">{formatTime(item.timestamp)}</p>
+                            {item.note && <p className="mt-1 text-[#27272A]">{item.note}</p>}
+                            <p className="mt-0.5 text-xs text-[#A1A1AA]">{formatTime(item.timestamp)}</p>
                           </div>
                         </>
                       ) : (
                         <>
-                          <TimelineDot color="#626F86" soft="#F1F2F4">
-                            <History size={15} />
+                          <TimelineDot color="#A1A1AA" soft="#F4F4F5">
+                            <History size={13} />
                           </TimelineDot>
-                          <div className="min-w-0 flex-1 pt-1.5 text-sm">
-                            <p className="text-[#44546F]">
-                              <span className="font-semibold text-[#172B4D]">{item.actorName}</span>{" "}
+                          <div className="min-w-0 flex-1 pt-1 text-[13px]">
+                            <p className="text-[#71717A]">
+                              <span className="font-medium text-[#3F3F46]">{item.actorName}</span>{" "}
                               {item.details}
                             </p>
-                            <p className="mt-0.5 text-xs text-[#626F86]">{formatTime(item.timestamp)}</p>
+                            <p className="mt-0.5 text-xs text-[#A1A1AA]">{formatTime(item.timestamp)}</p>
                           </div>
                         </>
                       )}
@@ -894,7 +921,7 @@ export function CardDetailPanel({
           <div className="flex gap-2">
             <div className="relative flex-1">
               <span
-                className="pointer-events-none absolute top-1/2 left-3 h-2.5 w-2.5 -translate-y-1/2 rounded-full"
+                className="pointer-events-none absolute top-1/2 left-3.5 h-2 w-2 -translate-y-1/2 rounded-full"
                 style={{ background: statusTheme.color }}
               />
               <select
@@ -902,11 +929,11 @@ export function CardDetailPanel({
                 onChange={(e) => handleStatusChange(e.target.value)}
                 disabled={saving || isLockedForClient}
                 aria-label="Status"
-                className="w-full cursor-pointer appearance-none rounded-lg border-2 py-2 pr-8 pl-8 text-[13px] font-semibold outline-none transition focus:border-[#388BFF] disabled:cursor-not-allowed disabled:opacity-60"
+                className="w-full cursor-pointer appearance-none rounded-lg py-2 pr-8 pl-8 text-[13px] font-medium outline-none transition duration-150 hover:brightness-[0.98] focus-visible:ring-2 focus-visible:ring-[#93C5FD] disabled:cursor-not-allowed disabled:opacity-60 [&>option]:bg-white [&>option]:text-[#18181B]"
                 style={{
                   background: statusTheme.soft,
                   color: statusTheme.text,
-                  borderColor: statusTheme.soft,
+                  boxShadow: `inset 0 0 0 1px ${statusTheme.color}55`,
                 }}
               >
                 {lists.map((l) => (
@@ -915,27 +942,34 @@ export function CardDetailPanel({
                   </option>
                 ))}
               </select>
-              <span
-                className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-xs"
+              <ChevronDown
+                size={15}
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2"
                 style={{ color: statusTheme.text }}
-              >
-                ▼
-              </span>
+              />
             </div>
           </div>
 
           {/* Details card */}
-          <div className="rounded-xl border border-[#DCDFE4] bg-white">
-            <p className="border-b border-[#E4E4E7] px-4 py-3 text-sm font-semibold text-[#09090B]">Details</p>
-            <div className="space-y-1 p-2">
+          <div className="rounded-xl border border-[#EDEDF0] bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <p className="border-b border-[#F1F1F4] px-4 py-2.5 text-[11px] font-medium uppercase tracking-[0.06em] text-[#71717A]">
+              Details
+            </p>
+            <div className="space-y-0.5 p-2">
               <DetailRow label="Assignee">
-                <div className="relative">
-                  <span className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2">
+                <div
+                  className="relative"
+                  title={
+                    assignee ? `${assignee.name} (${assignee.role === "admin" ? "Team" : "Client"})` : "Unassigned"
+                  }
+                >
+                  <span className="pointer-events-none absolute top-1/2 left-2 z-10 -translate-y-1/2">
                     {assignee ? (
-                      <Avatar name={assignee.name} size={24} />
+                      <Avatar name={assignee.name} size={22} />
                     ) : (
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-dashed border-[#B3B9C4] text-[#8590A2]">
-                        <UserIcon size={12} />
+                      <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full border border-dashed border-[#C4C9D2] text-[#A1A1AA]">
+                        <UserIcon size={11} />
                       </span>
                     )}
                   </span>
@@ -943,7 +977,8 @@ export function CardDetailPanel({
                     value={assigneeId}
                     disabled={isLockedForClient}
                     onChange={(e) => setAssigneeId(e.target.value)}
-                    className={`${fieldClass} cursor-pointer pl-10 font-medium`}
+                    aria-label="Assignee"
+                    className={`${fieldClass} cursor-pointer pl-9 text-transparent [&>option]:text-[#18181B]`}
                   >
                     <option value="">Unassigned</option>
                     {assignableUsers.map((u) => (
@@ -952,27 +987,36 @@ export function CardDetailPanel({
                       </option>
                     ))}
                   </select>
+                  {/* Visible label: the native select can't ellipsize, so long names were clipped under the arrow. */}
+                  <span
+                    aria-hidden
+                    className={`pointer-events-none absolute inset-y-0 right-7 left-9 flex items-center text-[13px] ${
+                      assignee ? "text-[#27272A]" : "text-[#A1A1AA]"
+                    } ${isLockedForClient ? "opacity-60" : ""}`}
+                  >
+                    <span className="truncate">{assignee ? assignee.name : "Unassigned"}</span>
+                  </span>
                 </div>
               </DetailRow>
 
               <DetailRow label="Reporter">
                 <div
-                  className="flex min-w-0 items-center gap-2 px-2.5 py-1.5"
+                  className="flex min-w-0 items-center gap-2 px-2 py-1.5"
                   title={reporterRemoved ? `${card.createdBy} no longer has access to this board` : undefined}
                 >
                   <span className={reporterRemoved ? "opacity-60 grayscale" : undefined}>
-                    <Avatar name={card.createdBy || "?"} size={24} />
+                    <Avatar name={card.createdBy || "?"} size={22} />
                   </span>
                   <div className="min-w-0 leading-tight">
                     <span
-                      className={`block truncate text-sm font-medium ${
-                        reporterRemoved ? "text-[#626F86]" : "text-[#172B4D]"
+                      className={`block truncate text-[13px] ${
+                        reporterRemoved ? "text-[#71717A]" : "text-[#27272A]"
                       }`}
                     >
                       {card.createdBy}
                     </span>
                     {reporterRemoved && (
-                      <span className="mt-0.5 flex items-center gap-1 text-[11px] font-medium text-[#8590A2]">
+                      <span className="mt-0.5 flex items-center gap-1 text-[11px] text-[#A1A1AA]">
                         <UserX size={11} aria-hidden />
                         No longer on this board
                       </span>
@@ -982,7 +1026,7 @@ export function CardDetailPanel({
               </DetailRow>
 
               <DetailRow label="Priority">
-                <div className="grid grid-cols-4 gap-1 px-1">
+                <div className="grid grid-cols-4 gap-1 rounded-lg bg-[#F7F7F8] p-0.5">
                   {(["Low", "Medium", "High", "Urgent"] as const).map((p) => {
                     const meta = PRIORITY[p];
                     const active = priority === p;
@@ -994,14 +1038,12 @@ export function CardDetailPanel({
                         onClick={() => setPriority(p)}
                         title={p}
                         aria-pressed={active}
-                        className="flex cursor-pointer flex-col items-center gap-0.5 rounded-md border-2 py-1 text-[11px] font-semibold transition disabled:cursor-not-allowed disabled:opacity-60"
-                        style={
-                          active
-                            ? { borderColor: meta.color, background: meta.soft, color: meta.color }
-                            : { borderColor: "transparent", color: "#626F86" }
-                        }
+                        className={`flex cursor-pointer flex-col items-center gap-0.5 rounded-md py-1 text-[11px] font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 ${
+                          active ? "bg-white shadow-[0_1px_2px_rgba(16,24,40,0.1)]" : "hover:bg-white/70"
+                        }`}
+                        style={{ color: active ? meta.color : "#71717A" }}
                       >
-                        <meta.Icon size={16} strokeWidth={2.75} style={{ color: meta.color }} />
+                        <meta.Icon size={14} strokeWidth={2.5} style={{ color: meta.color }} />
                         {p}
                       </button>
                     );
@@ -1012,15 +1054,15 @@ export function CardDetailPanel({
               <DetailRow label="Due date">
                 <div className="relative">
                   <CalendarDays
-                    size={16}
-                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[#626F86]"
+                    size={14}
+                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[#A1A1AA]"
                   />
                   <input
                     type="date"
                     value={dueDate}
                     disabled={isLockedForClient}
                     onChange={(e) => setDueDate(e.target.value)}
-                    className={`${fieldClass} pl-9`}
+                    className={`${fieldClass} pl-8`}
                   />
                 </div>
               </DetailRow>
@@ -1028,8 +1070,8 @@ export function CardDetailPanel({
               <DetailRow label="Milestone">
                 <div className="relative">
                   <Flag
-                    size={16}
-                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[#626F86]"
+                    size={14}
+                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[#A1A1AA]"
                   />
                   <input
                     type="text"
@@ -1038,20 +1080,20 @@ export function CardDetailPanel({
                     onChange={(e) => setDueLabel(e.target.value)}
                     placeholder="None"
                     maxLength={40}
-                    className={`${fieldClass} pl-9`}
+                    className={`${fieldClass} pl-8`}
                   />
                 </div>
                 {!isLockedForClient && (
-                  <div className="mt-1 flex flex-wrap gap-1 px-2.5">
+                  <div className="mt-1 flex flex-wrap gap-1 px-2">
                     {["Milestone", "Review", "UAT", "Launch"].map((preset) => (
                       <button
                         key={preset}
                         type="button"
                         onClick={() => setDueLabel(preset)}
-                        className={`cursor-pointer rounded-full border px-2 py-0.5 text-xs font-medium transition ${
+                        className={`cursor-pointer rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150 ${
                           dueLabel === preset
-                            ? "border-[#0C66E4] bg-[#E9F2FF] text-[#0055CC]"
-                            : "border-[#DCDFE4] text-[#44546F] hover:border-[#B3B9C4] hover:bg-[#F7F8F9]"
+                            ? "border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]"
+                            : "border-[#EDEDF0] text-[#71717A] hover:border-[#D4D4D8] hover:text-[#27272A]"
                         }`}
                       >
                         {preset}
@@ -1062,10 +1104,10 @@ export function CardDetailPanel({
               </DetailRow>
 
               {userRole === "admin" && (
-                <label className="mx-1 mt-2 flex cursor-pointer items-center justify-between gap-3 rounded-lg bg-[#F7F8F9] px-3 py-2.5">
+                <label className="mx-1 mt-2 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#F1F1F4] bg-[#FAFAFA] px-3 py-2.5 transition-colors hover:bg-[#F4F4F5]">
                   <span>
-                    <span className="block text-sm font-semibold text-[#172B4D]">Client can edit</span>
-                    <span className="block text-xs text-[#626F86]">Off locks this issue for the client</span>
+                    <span className="block text-[13px] font-medium text-[#18181B]">Client can edit</span>
+                    <span className="block text-[11.5px] text-[#71717A]">Off locks this issue for the client</span>
                   </span>
                   <span className="relative inline-flex">
                     <input
@@ -1074,30 +1116,38 @@ export function CardDetailPanel({
                       onChange={(e) => setClientEditable(e.target.checked)}
                       className="peer sr-only"
                     />
-                    <span className="h-6 w-10 rounded-full bg-[#B3B9C4] transition peer-checked:bg-[#22A06B] peer-focus-visible:ring-2 peer-focus-visible:ring-[#388BFF]" />
-                    <span className="absolute top-1 left-1 h-4 w-4 rounded-full bg-white shadow transition peer-checked:translate-x-4" />
+                    <span className="h-5 w-9 rounded-full bg-[#D4D4D8] transition-colors duration-200 peer-checked:bg-[#16A34A] peer-focus-visible:ring-2 peer-focus-visible:ring-[#93C5FD]" />
+                    <span className="absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 peer-checked:translate-x-4" />
                   </span>
                 </label>
               )}
             </div>
 
             {!isLockedForClient && (
-              <div className="border-t border-[#DCDFE4] p-3">
-                <button
-                  type="submit"
-                  disabled={saving || !isDirty || !title.trim()}
-                  className="w-full cursor-pointer rounded-lg bg-[#0C66E4] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0055CC] disabled:cursor-not-allowed disabled:bg-[#F1F2F4] disabled:text-[#8590A2] disabled:shadow-none"
-                >
-                  {saving ? "Saving…" : isDirty ? "Save changes" : "All changes saved"}
-                </button>
+              <div className="border-t border-[#F1F1F4] p-2.5">
+                {isDirty || saving ? (
+                  <button
+                    type="submit"
+                    disabled={saving || !title.trim()}
+                    className={`${primaryBtn} w-full py-2`}
+                  >
+                    {saving ? "Saving…" : "Save changes"}
+                  </button>
+                ) : (
+                  <p className="flex items-center justify-center gap-1.5 py-1.5 text-xs text-[#71717A]">
+                    <Check size={13} className="text-[#16A34A]" /> All changes saved
+                  </p>
+                )}
               </div>
             )}
           </div>
 
-          <div className="space-y-1 px-1 text-xs text-[#626F86]">
-            <p>Created {formatTime(card.createdAt)}</p>
-            <p>Updated {formatTime(card.updatedAt)}</p>
-          </div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 px-1 text-[11.5px]">
+            <dt className="text-[#A1A1AA]">Created</dt>
+            <dd className="text-[#71717A]">{formatTime(card.createdAt)}</dd>
+            <dt className="text-[#A1A1AA]">Updated</dt>
+            <dd className="text-[#71717A]">{formatTime(card.updatedAt)}</dd>
+          </dl>
         </form>
       </div>
     </div>
@@ -1128,12 +1178,12 @@ function HeaderButton({
       disabled={disabled}
       title={label}
       aria-label={label}
-      className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg transition disabled:opacity-50 ${
+      className={`flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors duration-150 disabled:opacity-50 ${
         active
-          ? "bg-[#DCFFF1] text-[#1F845A]"
+          ? "bg-[#F0FDF4] text-[#16A34A]"
           : danger
-          ? "text-[#44546F] hover:bg-[#FFECEB] hover:text-[#C9372C]"
-          : "text-[#44546F] hover:bg-[#F1F2F4] hover:text-[#172B4D]"
+          ? "text-[#71717A] hover:bg-[#FEF2F2] hover:text-[#DC2626]"
+          : "text-[#71717A] hover:bg-[#F4F4F5] hover:text-[#18181B]"
       }`}
     >
       {children}
@@ -1151,8 +1201,8 @@ function SectionTitle({
   className?: string;
 }) {
   return (
-    <h3 className={`flex items-center gap-2 text-sm font-semibold text-[#09090B] ${className}`}>
-      <span className="text-[#71717A]">{icon}</span>
+    <h3 className={`flex items-center gap-2 text-[13px] font-semibold text-[#18181B] ${className}`}>
+      <span className="text-[#A1A1AA]">{icon}</span>
       {children}
     </h3>
   );
@@ -1160,8 +1210,8 @@ function SectionTitle({
 
 function DetailRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[92px_minmax(0,1fr)] items-start gap-2 rounded-lg px-2 py-1">
-      <span className="pt-2 text-xs font-medium text-[#71717A]">{label}</span>
+    <div className="grid grid-cols-[76px_minmax(0,1fr)] items-start gap-2 rounded-lg px-2 py-1">
+      <span className="pt-[7px] text-[12.5px] text-[#71717A]">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>
   );
@@ -1170,7 +1220,7 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
 function MiniField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-xs font-semibold text-[#44546F]">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-[#71717A]">{label}</span>
       {children}
     </label>
   );
@@ -1180,8 +1230,8 @@ function RoleTag({ role }: { role: string }) {
   const team = role === "admin";
   return (
     <span
-      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-        team ? "bg-[#E9F2FF] text-[#0055CC]" : "bg-[#F3F0FF] text-[#5E4DB2]"
+      className={`rounded-full px-1.5 py-px text-[10.5px] font-medium ${
+        team ? "bg-[#EFF6FF] text-[#1D4ED8]" : "bg-[#F5F3FF] text-[#6D28D9]"
       }`}
     >
       {team ? "Team" : "Client"}
@@ -1192,7 +1242,7 @@ function RoleTag({ role }: { role: string }) {
 function TimelineDot({ children, color, soft }: { children: ReactNode; color: string; soft: string }) {
   return (
     <span
-      className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full ring-4 ring-white"
+      className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full ring-4 ring-white"
       style={{ background: soft, color }}
     >
       {children}
@@ -1202,7 +1252,6 @@ function TimelineDot({ children, color, soft }: { children: ReactNode; color: st
 
 export function CardDetailModal(props: CardDetailProps) {
   const lenis = useLenis();
-  const { onClose } = props;
 
   useEffect(() => {
     lenis?.stop();
@@ -1214,13 +1263,7 @@ export function CardDetailModal(props: CardDetailProps) {
     };
   }, [lenis]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose?.();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // Escape is handled inside CardDetailPanel.
 
   return (
     <motion.div

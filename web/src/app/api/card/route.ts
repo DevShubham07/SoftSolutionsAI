@@ -627,7 +627,7 @@ async function handleCardMutation(request: Request) {
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (err: unknown) {
     const status = (err as { status?: number })?.status;
-    if (status === 400 || status === 403 || status === 404) {
+    if (status === 400 || status === 403 || status === 404 || status === 409) {
       return NextResponse.json({ error: (err as Error).message }, { status });
     }
     console.error("Card mutation error:", err);

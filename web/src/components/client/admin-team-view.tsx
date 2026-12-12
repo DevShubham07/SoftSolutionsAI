@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Check,
@@ -103,6 +103,22 @@ export function AdminTeamView({
     setError("");
     setModalOpen(true);
   }
+
+  // Escape: first leave a focused field (keeps what was typed), otherwise close the pane.
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) {
+        el.blur();
+        return;
+      }
+      setModalOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [modalOpen]);
 
   function toggleBoard(boardId: string) {
     setSelectedBoards((prev) =>
@@ -719,6 +735,9 @@ export function AdminTeamView({
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={editingUser ? "Leave blank to keep current" : "At least 6 characters"}
                     required={!editingUser}
+                    minLength={6}
+                    autoComplete="new-password"
+                    title="At least 6 characters"
                     className="h-9 w-full rounded-lg border border-[#E4E4E7] px-3 text-sm text-[#09090B] outline-none focus:border-[#18181B]"
                   />
                 </div>

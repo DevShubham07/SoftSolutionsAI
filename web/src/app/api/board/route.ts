@@ -4,11 +4,13 @@ import { getSessionFromCookies } from "@/lib/client-auth";
 import {
   DEFAULT_LISTS,
   createBoard,
+  deleteArchivedBoard,
   getBoard,
   isBoardIdTaken,
   listAssignableUsers,
   listUserBoards,
   listUserBoardsFull,
+  setBoardArchived,
   updateBoardWithRetry,
   userCanAccessBoard,
 } from "@/lib/client-storage";
@@ -164,6 +166,7 @@ export async function PATCH(request: Request) {
       oldName?: string;
       newName?: string;
       lists?: string[];
+      confirmName?: string;
     };
 
     const action = String(body.action || "").trim();
@@ -178,6 +181,44 @@ export async function PATCH(request: Request) {
     }
 
     const now = new Date().toISOString();
+
+    if (action === "archive_board" || action === "restore_board" || action === "delete_board") {
+      if (session.role !== "admin") {
+        return NextResponse.json({ error: "Only administrators can archive or delete boards" }, { status: 403 });
+      }
+      if (action === "delete_board") {
+        const board = await getBoard(targetBoardId);
+        if (!board) return NextResponse.json({ error: "Board not found" }, { status: 404 });
+        // Typed-name confirmation is checked on the server too, so a stray request can't wipe a board.
+        if (String(body.confirmName || "").trim() !== board.clientName.trim()) {
+          return NextResponse.json({ error: "Type the board name exactly to confirm" }, { status: 400 });
+        }
+        const result = await deleteArchivedBoard(targetBoardId);
+        return NextResponse.json({ ok: true, deletedBoardId: targetBoardId, deletedCards: result.cards });
+      }
+      const saved = await setBoardArchived(targetBoardId, action === "archive_board", session.name);
+      return NextResponse.json({ ok: true, boardId: saved.boardId, archived: Boolean(saved.archived) });
+    }
+
+    if (action === "rename_board") {
+      if (session.role !== "admin") {
+        return NextResponse.json({ error: "Only administrators can rename boards" }, { status: 403 });
+      }
+      const name = String(body.name || "").replace(/\s+/g, " ").trim();
+      if (!name || name.length > 60) {
+        return NextResponse.json({ error: "Board name must be 1-60 characters" }, { status: 400 });
+      }
+      // Only the display name changes; the boardId (used in links and issue keys) stays the same.
+      const updated = await updateBoardWithRetry(targetBoardId, (board) => {
+        if (!board) {
+          const err = new Error("Board not found") as Error & { status?: number };
+          err.status = 404;
+          throw err;
+        }
+        return { ...board, clientName: name, updatedAt: now };
+      });
+      return NextResponse.json({ ok: true, boardId: updated.boardId, clientName: updated.clientName });
+    }
 
     if (action === "add_list") {
       const name = String(body.name || "").trim();

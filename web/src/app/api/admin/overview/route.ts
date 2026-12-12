@@ -12,7 +12,23 @@ export async function GET() {
   }
 
   try {
-    const [boards, users] = await Promise.all([listAllBoards(), listAllUsersForAdmin()]);
+    const [allBoards, users] = await Promise.all([listAllBoards(), listAllUsersForAdmin()]);
+    // Archived boards are left out of every list, count and chart; they are listed separately.
+    const boards = allBoards.filter((b) => !b.archived);
+    const archivedBoards = allBoards
+      .filter((b) => b.archived)
+      .map((b) => {
+        const cards = b.cards || [];
+        return {
+          boardId: b.boardId,
+          clientName: b.clientName,
+          archivedAt: b.archivedAt || b.updatedAt,
+          archivedBy: b.archivedBy || null,
+          totalCards: cards.length,
+          totalComments: cards.reduce((n, c) => n + (c.comments?.length || 0), 0),
+        };
+      })
+      .sort((a, b) => String(b.archivedAt).localeCompare(String(a.archivedAt)));
     const today = new Date().toISOString().slice(0, 10);
 
     const boardSummaries = boards.map((b) => {
@@ -63,6 +79,7 @@ export async function GET() {
         role: session.role,
       },
       boards: boardSummaries,
+      archivedBoards,
       tickets,
       users,
     });

@@ -40,7 +40,7 @@ export async function GET(
     }
 
     const board = await getBoard(invite.boardId);
-    if (!board) {
+    if (!board || board.archived) {
       return NextResponse.json({ error: "This board no longer exists" }, { status: 404 });
     }
 
@@ -82,7 +82,7 @@ export async function POST(
     }
 
     const board = await getBoard(invite.boardId);
-    if (!board) {
+    if (!board || board.archived) {
       return NextResponse.json({ error: "This board no longer exists" }, { status: 404 });
     }
 
