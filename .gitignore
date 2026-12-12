@@ -1,4 +1,4 @@
 .vercel
-
-.vercel
 .env*
+.local-data/
+Client-Boards
