@@ -221,6 +221,7 @@ export function BoardCardTile({
   draggable,
   isDragging,
   showDropLine,
+  dropLine,
   projectName,
   footerAction,
   onOpen,
@@ -237,6 +238,8 @@ export function BoardCardTile({
   draggable: boolean;
   isDragging: boolean;
   showDropLine: boolean;
+  /** Black insertion line in the gap above ("before") or below ("after") this card while dragging. */
+  dropLine?: "before" | "after" | null;
   dropColor?: string;
   columnColor?: string;
   projectName?: string;
@@ -265,13 +268,23 @@ export function BoardCardTile({
       exit={{ opacity: 0, scale: 0.96, transition: { duration: 0.14 } }}
       transition={{ ...SPRING, delay: Math.min(index, 6) * 0.015 }}
       className="relative"
+      data-drop-item
     >
-      {showDropLine && (
+      {(dropLine || showDropLine) && (
         <motion.span
+          aria-hidden
           layoutId="drop-line"
-          transition={SPRING}
-          className="absolute -top-1.5 right-1 left-1 z-10 h-1 rounded-full bg-[#18181B]"
-        />
+          initial={{ opacity: 0, scaleX: 0.6 }}
+          animate={{ opacity: 1, scaleX: 1 }}
+          transition={{ type: "spring", stiffness: 600, damping: 40 }}
+          className={`pointer-events-none absolute right-0 left-0 z-20 flex items-center ${
+            dropLine === "after" ? "-bottom-[6px]" : "-top-[6px]"
+          }`}
+        >
+          <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#18181B] bg-white" />
+          <span className="h-[3px] flex-1 rounded-full bg-[#18181B]" />
+          <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#18181B] bg-white" />
+        </motion.span>
       )}
       <div
         role="button"

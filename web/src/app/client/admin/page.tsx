@@ -313,6 +313,8 @@ export default function AdminPanelPage() {
   const [dragCard, setDragCard] = useState<{ boardId: string; cardId: string } | null>(null);
   const [dragSourceList, setDragSourceList] = useState<string | null>(null);
   const [dropTargetList, setDropTargetList] = useState<string | null>(null);
+  // Where a dragged issue would land: before the issue at `index` in a column (index = length: at the end).
+  const [dragSlot, setDragSlot] = useState<{ list: string; index: number } | null>(null);
 
   const [attentionFilter, setAttentionFilter] = useState<"all" | AttentionReason>("all");
   const [feedFilter, setFeedFilter] = useState<"all" | "comment" | "history">("all");
@@ -1737,6 +1739,27 @@ export default function AdminPanelPage() {
               setDragCard(null);
               setDragSourceList(null);
               setDropTargetList(null);
+              setDragSlot(null);
+            };
+
+            /** Moves an issue straight away on screen; the save follows and reloads the real order. */
+            const moveIssueLocally = (boardId: string, cardId: string, list: string, position: number) => {
+              setData((prev) => {
+                if (!prev) return prev;
+                const moving = prev.tickets.find((t) => t.boardId === boardId && t.id === cardId);
+                if (!moving) return prev;
+                const target = prev.tickets
+                  .filter((t) => t.boardId === boardId && t.list === list && !t.archived && t.id !== cardId)
+                  .sort((a, b) => a.position - b.position);
+                target.splice(Math.max(0, Math.min(position, target.length)), 0, { ...moving, list });
+                const pos = new Map(target.map((t, i) => [t.id, i]));
+                return {
+                  ...prev,
+                  tickets: prev.tickets.map((t) =>
+                    t.boardId === boardId && pos.has(t.id) ? { ...t, list, position: pos.get(t.id)! } : t
+                  ),
+                };
+              });
             };
 
             return (
@@ -1864,6 +1887,34 @@ export default function AdminPanelPage() {
                     const theme = listTheme(listName);
                     const isDoneCol = isDoneList(listName);
 
+                    // Black drop line: hidden where dropping wouldn't move the issue.
+                    const draggedIdx = dragCard
+                      ? colTickets.findIndex((t) => t.id === dragCard.cardId && t.boardId === dragCard.boardId)
+                      : -1;
+                    const rawSlot = dragCard && dragSlot?.list === listName ? dragSlot.index : null;
+                    const slotIndex =
+                      rawSlot !== null && draggedIdx >= 0 && (rawSlot === draggedIdx || rawSlot === draggedIdx + 1)
+                        ? null
+                        : rawSlot;
+                    // Line -> the index the server expects among the dragged issue's board's issues in this
+                    // list (not archived, not counting itself). Uses the full list, so filtered-out issues
+                    // don't throw it off.
+                    const positionAt = (slot: number) => {
+                      if (!dragCard) return 0;
+                      const full = data.tickets
+                        .filter(
+                          (t) =>
+                            t.boardId === dragCard.boardId && t.list === listName && !t.archived && t.id !== dragCard.cardId
+                        )
+                        .sort((a, b) => a.position - b.position);
+                      const inFull = (t: { id: string; boardId: string }) =>
+                        t.boardId === dragCard.boardId ? full.findIndex((f) => f.id === t.id) : -1;
+                      const next = colTickets.slice(slot).find((t) => inFull(t) >= 0);
+                      if (next) return inFull(next);
+                      const prev = [...colTickets.slice(0, slot)].reverse().find((t) => inFull(t) >= 0);
+                      return prev ? inFull(prev) + 1 : full.length;
+                    };
+
                     return (
                       <motion.section
                         key={listName}
@@ -1874,10 +1925,18 @@ export default function AdminPanelPage() {
                         onDragOver={(e) => {
                           e.preventDefault();
                           if (dropTargetList !== listName) setDropTargetList(listName);
+                          // Below the last issue or in empty space: the line goes at the end.
+                          if (dragCard && !(e.target as Element).closest?.("[data-drop-item]")) {
+                            const end = colTickets.length;
+                            if (dragSlot?.list !== listName || dragSlot.index !== end) {
+                              setDragSlot({ list: listName, index: end });
+                            }
+                          }
                         }}
                         onDragLeave={(e) => {
                           if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                             setDropTargetList(null);
+                            if (dragSlot?.list === listName) setDragSlot(null);
                           }
                         }}
                         onDrop={async (e) => {
@@ -1885,12 +1944,18 @@ export default function AdminPanelPage() {
                           setDropTargetList(null);
                           if (dragCard) {
                             const { boardId, cardId } = dragCard;
-                            setDragCard(null);
-                            await mutateTicket(boardId, {
+                            const lineHidden = slotIndex === null && rawSlot !== null;
+                            const position = positionAt(slotIndex ?? colTickets.length);
+                            resetDrag();
+                            if (lineHidden) return; // already there
+                            moveIssueLocally(boardId, cardId, listName, position);
+                            const ok = await mutateTicket(boardId, {
                               action: "move",
                               cardId,
                               list: listName,
+                              position,
                             });
+                            if (!ok) void loadOverview(); // undo the on-screen move
                           } else if (dragSourceList && dragSourceList !== listName) {
                             const src = dragSourceList;
                             setDragSourceList(null);
@@ -2026,6 +2091,13 @@ export default function AdminPanelPage() {
                                 draggable
                                 isDragging={dragCard?.cardId === t.id && dragCard.boardId === t.boardId}
                                 showDropLine={false}
+                                dropLine={
+                                  slotIndex === idx
+                                    ? "before"
+                                    : slotIndex === colTickets.length && idx === colTickets.length - 1
+                                      ? "after"
+                                      : null
+                                }
                                 dropColor={theme.color}
                                 columnColor={theme.color}
                                 onOpen={() => openTicket(t)}
@@ -2037,25 +2109,32 @@ export default function AdminPanelPage() {
                                 }}
                                 onDragEnd={resetDrag}
                                 onDragOver={(e) => {
-                                  if (dragCard && dragCard.cardId !== t.id) e.preventDefault();
-                                }}
-                                onDrop={async (e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setDropTargetList(null);
                                   if (!dragCard) return;
-                                  const { boardId, cardId } = dragCard;
-                                  setDragCard(null);
-                                  await mutateTicket(boardId, {
-                                    action: "move",
-                                    cardId,
-                                    list: listName,
-                                    position: idx,
-                                  });
+                                  e.preventDefault();
+                                  if (dragCard.cardId === t.id && dragCard.boardId === t.boardId) {
+                                    if (dragSlot) setDragSlot(null); // over itself: it wouldn't move
+                                    return;
+                                  }
+                                  // Top half: line above this issue. Bottom half: below it.
+                                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                  const index = idx + (e.clientY > r.top + r.height / 2 ? 1 : 0);
+                                  if (dragSlot?.list !== listName || dragSlot.index !== index) {
+                                    setDragSlot({ list: listName, index });
+                                  }
+                                }}
+                                onDrop={() => {
+                                  /* handled by the column, so every drop lands at the line */
                                 }}
                               />
                             ))}
                           </AnimatePresence>
+                          {colTickets.length === 0 && slotIndex === 0 && (
+                            <div aria-hidden className="pointer-events-none flex items-center">
+                              <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#18181B] bg-white" />
+                              <span className="h-[3px] flex-1 rounded-full bg-[#18181B]" />
+                              <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#18181B] bg-white" />
+                            </div>
+                          )}
                           {colTickets.length === 0 && addingInList !== listName && (
                             <div className="flex flex-1 flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#E4E4E7] px-3 py-6 text-center">
                               <Inbox size={22} className="text-[#B3B9C4]" />

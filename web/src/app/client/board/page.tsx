@@ -203,7 +203,8 @@ export default function ClientBoardPage() {
   const [dragCardId, setDragCardId] = useState<string | null>(null);
   const [dragSourceList, setDragSourceList] = useState<string | null>(null);
   const [dropTargetList, setDropTargetList] = useState<string | null>(null);
-  const [dragOverCardId, setDragOverCardId] = useState<string | null>(null);
+  // Where a dragged issue would land: a slot index in a column (0 = top).
+  const [dragSlot, setDragSlot] = useState<{ list: string; index: number } | null>(null);
   const [clientPane, setClientPane] = useState<
     | "total"
     | "in_progress"
@@ -588,7 +589,7 @@ export default function ClientBoardPage() {
     setDragCardId(null);
     setDragSourceList(null);
     setDropTargetList(null);
-    setDragOverCardId(null);
+    setDragSlot(null);
   }
 
   function optimisticMoveCard(cardId: string, targetList: string, targetPosition?: number) {
@@ -638,7 +639,7 @@ export default function ClientBoardPage() {
   async function handleColumnDrop(e: DragEvent, targetList: string) {
     e.preventDefault();
     setDropTargetList(null);
-    setDragOverCardId(null);
+    setDragSlot(null);
 
     if (dragCardId) {
       const cardId = dragCardId;
@@ -661,7 +662,7 @@ export default function ClientBoardPage() {
     e.preventDefault();
     e.stopPropagation();
     setDropTargetList(null);
-    setDragOverCardId(null);
+    setDragSlot(null);
     if (!dragCardId) return;
     const cardId = dragCardId;
     setDragCardId(null);
@@ -2242,6 +2243,45 @@ export default function ClientBoardPage() {
                     const theme = listTheme(listName);
                     const isDoneCol = listName === doneList;
 
+                    // Drop slot for this column, hidden where dropping wouldn't move the issue.
+                    const draggedIdx = dragCardId ? columnCards.findIndex((c) => c.id === dragCardId) : -1;
+                    const rawSlot = dragCardId && dragSlot?.list === listName ? dragSlot.index : null;
+                    const slotIndex =
+                      rawSlot !== null && draggedIdx >= 0 && (rawSlot === draggedIdx || rawSlot === draggedIdx + 1)
+                        ? null
+                        : rawSlot;
+                    // Line position -> the index the server expects: among the dragged issue's board's
+                    // issues in this list (not archived, not counting the dragged one), place it just
+                    // above the first of them that sits below the line. Uses the full list, so hidden
+                    // (filtered-out) issues don't throw the position off.
+                    const positionAt = (slot: number) => {
+                      const ownerCards =
+                        clientBoards?.find((b) => b.cards.some((c) => c.id === dragCardId))?.cards || board.cards;
+                      const full = ownerCards
+                        .filter((c) => c.list === listName && !c.archived && c.id !== dragCardId)
+                        .sort((a, b) => a.position - b.position);
+                      const inFull = (id: string) => full.findIndex((f) => f.id === id);
+                      const next = columnCards.slice(slot).find((c) => inFull(c.id) >= 0);
+                      if (next) return inFull(next.id);
+                      const prev = [...columnCards.slice(0, slot)].reverse().find((c) => inFull(c.id) >= 0);
+                      return prev ? inFull(prev.id) + 1 : full.length;
+                    };
+                    // Every drop in this column lands at the line.
+                    const dropHere = (e: DragEvent) => {
+                      if (!dragCardId) {
+                        void handleColumnDrop(e, listName); // "Move all" from another column
+                        return;
+                      }
+                      if (slotIndex === null && rawSlot !== null) {
+                        // Line hidden because the issue is already there: nothing to do.
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleDragEnd();
+                        return;
+                      }
+                      void handleCardDrop(e, listName, positionAt(slotIndex ?? columnCards.length));
+                    };
+
                     return (
                       <motion.section
                         key={listName}
@@ -2251,13 +2291,21 @@ export default function ClientBoardPage() {
                         onDragOver={(e) => {
                           e.preventDefault();
                           if (dropTargetList !== listName) setDropTargetList(listName);
+                          // Below the last card or in empty space: the slot goes at the end.
+                          if (dragCardId && !(e.target as Element).closest?.("[data-drop-item]")) {
+                            const end = columnCards.length;
+                            if (dragSlot?.list !== listName || dragSlot.index !== end) {
+                              setDragSlot({ list: listName, index: end });
+                            }
+                          }
                         }}
                         onDragLeave={(e) => {
                           if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                             setDropTargetList(null);
+                            if (dragSlot?.list === listName) setDragSlot(null);
                           }
                         }}
-                        onDrop={(e) => handleColumnDrop(e, listName)}
+                        onDrop={dropHere}
                         aria-label={`${listName} column`}
                         className={`${
                           activeMobileList === listName ? "flex" : "hidden md:flex"
@@ -2418,7 +2466,14 @@ export default function ClientBoardPage() {
                                 index={cardIdx}
                                 draggable={isAdmin || card.clientEditable !== false}
                                 isDragging={dragCardId === card.id}
-                                showDropLine={dragOverCardId === card.id && dragCardId !== card.id}
+                                showDropLine={false}
+                                dropLine={
+                                  slotIndex === cardIdx
+                                    ? "before"
+                                    : slotIndex === columnCards.length && cardIdx === columnCards.length - 1
+                                      ? "after"
+                                      : null
+                                }
                                 dropColor={theme.color}
                                 columnColor={theme.color}
                                 onOpen={() => openCard(card.id)}
@@ -2442,27 +2497,30 @@ export default function ClientBoardPage() {
                                 onDragStart={(e) => handleCardDragStart(e, card.id)}
                                 onDragEnd={handleDragEnd}
                                 onDragOver={(e) => {
-                                  if (dragCardId && dragCardId !== card.id) {
-                                    e.preventDefault();
-                                    if (dragOverCardId !== card.id) setDragOverCardId(card.id);
+                                  if (!dragCardId) return;
+                                  e.preventDefault();
+                                  if (dragCardId === card.id) {
+                                    if (dragSlot) setDragSlot(null); // over itself: it wouldn't move
+                                    return;
+                                  }
+                                  // Top half: slot before this card. Bottom half: after it.
+                                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                  const index = cardIdx + (e.clientY > r.top + r.height / 2 ? 1 : 0);
+                                  if (dragSlot?.list !== listName || dragSlot.index !== index) {
+                                    setDragSlot({ list: listName, index });
                                   }
                                 }}
-                                onDrop={(e) =>
-                                  handleCardDrop(
-                                    e,
-                                    listName,
-                                    // Positions are per board: count only the dragged card's board-mates above.
-                                    combined
-                                      ? columnCards
-                                          .slice(0, cardIdx)
-                                          .filter((c) => boardNameOfCard.get(c.id) === boardNameOfCard.get(dragCardId || ""))
-                                          .length
-                                      : cardIdx
-                                  )
-                                }
+                                onDrop={dropHere}
                               />
                             ))}
                           </AnimatePresence>
+                          {columnCards.length === 0 && slotIndex === 0 && (
+                            <div aria-hidden className="pointer-events-none flex items-center">
+                              <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#18181B] bg-white" />
+                              <span className="h-[3px] flex-1 rounded-full bg-[#18181B]" />
+                              <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#18181B] bg-white" />
+                            </div>
+                          )}
 
                           {columnCards.length === 0 && addingInList !== listName && (
                             <motion.div
