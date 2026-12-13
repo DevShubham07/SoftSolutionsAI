@@ -17,7 +17,7 @@ interface CurrentUser {
   id: string;
   email: string;
   name: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
 }
 
 export default function BoardInvitePage() {
@@ -131,7 +131,7 @@ function BoardInviteContent() {
           password,
         }),
       });
-      const data = (await res.json()) as { error?: string; boardId?: string; role?: "admin" | "client" };
+      const data = (await res.json()) as { error?: string; boardId?: string; role?: "admin" | "member" | "client" };
       if (!res.ok) {
         setFormError(data.error || "Could not join board.");
         setSubmitting(false);

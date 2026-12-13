@@ -164,6 +164,13 @@ export function formatDay(date: string) {
   });
 }
 
+/** Local calendar day as YYYY-MM-DD (due dates are compared in this form; toISOString would give the UTC day). */
+export function localYmd(date: Date = new Date()): string {
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${m}-${d}`;
+}
+
 export function dueState(dueDate: string | null, today: string, isDone: boolean) {
   if (!dueDate) return "none" as const;
   if (isDone) return "done" as const;

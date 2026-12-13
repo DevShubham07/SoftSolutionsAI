@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { after, NextResponse } from "next/server";
 import { getSessionFromCookies } from "@/lib/client-auth";
+import { isStaff } from "@/lib/roles";
 import {
   BoardCard,
   BoardData,
@@ -71,8 +72,8 @@ async function handleCardMutation(request: Request) {
 
     // Clients can create, comment, move, bulk_move, assign, log work, and set due labels on their own board.
     // Archiving cards remains admin-only so old discussions are never hidden by mistake.
-    if (session.role !== "admin" && action === "archive") {
-      return NextResponse.json({ error: "Only team admins can archive cards" }, { status: 403 });
+    if (!isStaff(session.role) && action === "archive") {
+      return NextResponse.json({ error: "Only the team can archive cards" }, { status: 403 });
     }
 
     const now = new Date().toISOString();
@@ -121,7 +122,7 @@ async function handleCardMutation(request: Request) {
         const cardsInList = board.cards.filter((c) => c.list === list && !c.archived);
 
         const clientEditable =
-          session.role === "admin" && typeof body.clientEditable === "boolean"
+          isStaff(session.role) && typeof body.clientEditable === "boolean"
             ? body.clientEditable
             : true;
 
@@ -334,7 +335,7 @@ async function handleCardMutation(request: Request) {
 
         let targetOffset = board.cards.filter((c) => c.list === targetList && !c.archived).length;
         const nextCards = board.cards.map((c) => {
-          const canClientMove = session.role === "admin" || c.clientEditable !== false;
+          const canClientMove = isStaff(session.role) || c.clientEditable !== false;
           if (c.list === sourceList && !c.archived && canClientMove) {
             movedCount += 1;
             const pos = targetOffset++;
@@ -384,7 +385,7 @@ async function handleCardMutation(request: Request) {
           err.status = 404;
           throw err;
         }
-        if (session.role !== "admin" && !isClientCreatedCard(card)) {
+        if (!isStaff(session.role) && !isClientCreatedCard(card)) {
           const err = new Error(
             "Clients can only delete tasks created by a client"
           ) as Error & { status?: number };
@@ -436,7 +437,7 @@ async function handleCardMutation(request: Request) {
         }
 
         const card = board.cards[idx];
-        if (session.role !== "admin" && card.clientEditable === false) {
+        if (!isStaff(session.role) && card.clientEditable === false) {
           const err = new Error(
             "This task is locked by the team and cannot be modified by clients"
           ) as Error & { status?: number };
@@ -447,7 +448,7 @@ async function handleCardMutation(request: Request) {
         const updates: Partial<BoardCard> = {};
 
         if (
-          session.role === "admin" &&
+          isStaff(session.role) &&
           typeof body.clientEditable === "boolean" &&
           body.clientEditable !== (card.clientEditable !== false)
         ) {

@@ -16,7 +16,7 @@ export function SiteHeader() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const [loggedIn, setLoggedIn] = useState(false);
-  const [userRole, setUserRole] = useState<"admin" | "client" | null>(null);
+  const [userRole, setUserRole] = useState<"admin" | "member" | "client" | null>(null);
 
   const isWorkspace =
     pathname?.startsWith("/client/board") || pathname?.startsWith("/client/admin");

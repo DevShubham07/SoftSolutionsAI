@@ -1,5 +1,6 @@
 "use client";
 
+import { groupByRole, isStaff, roleLabel } from "@/lib/roles";
 import { useLenis } from "lenis/react";
 import {
   AlignLeft,
@@ -24,7 +25,7 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { FormEvent, ReactNode, useEffect, useId, useRef, useState } from "react";
-import { Avatar, DueChip, PRIORITY, PriorityIcon, listTheme } from "@/components/client/board-ui";
+import { Avatar, DueChip, PRIORITY, PriorityIcon, listTheme, localYmd } from "@/components/client/board-ui";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
 import { DescriptionEditor } from "@/components/client/description-editor";
 import { buildTaskClaudePrompt } from "@/lib/claude-prompt";
@@ -39,7 +40,7 @@ export interface CardDetailProps {
   highlightCommentId?: string | null;
   lists: string[];
   assignableUsers: AssignableUser[];
-  userRole: "admin" | "client";
+  userRole: "admin" | "member" | "client";
   saving: boolean;
   onClose?: () => void;
   onMutate: (payload: Record<string, unknown>) => Promise<void>;
@@ -122,11 +123,13 @@ export function CardDetailPanel({
   const [priority, setPriority] = useState<Priority>(card.priority || "Medium");
   const [assigneeId, setAssigneeId] = useState(card.assignee?.userId || "");
   const [clientEditable, setClientEditable] = useState(card.clientEditable !== false);
-  const isLockedForClient = userRole !== "admin" && card.clientEditable === false;
+  // Admins and team members are staff here: they can edit locked issues and set client access.
+  const staff = isStaff(userRole);
+  const isLockedForClient = !staff && card.clientEditable === false;
   const isClientCreated =
     card.createdByRole === "client" ||
     (!card.createdByRole && card.history?.[0]?.actorRole === "client");
-  const canDelete = userRole === "admin" || isClientCreated;
+  const canDelete = staff || isClientCreated;
 
   // Reporter who has since lost access to this board (unassigned by an admin or deactivated).
   // assignableUsers is exactly the set of active people with access to this board.
@@ -198,7 +201,7 @@ export function CardDetailPanel({
   const replyInputRef = useRef<HTMLTextAreaElement>(null);
   const [workHours, setWorkHours] = useState("0");
   const [workMins, setWorkMins] = useState("30");
-  const [workDate, setWorkDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [workDate, setWorkDate] = useState(() => localYmd());
   const [workNote, setWorkNote] = useState("");
 
   const comments = card.comments || [];
@@ -214,7 +217,7 @@ export function CardDetailPanel({
     dueLabel !== (card.dueLabel || "") ||
     priority !== (card.priority || "Medium") ||
     assigneeId !== (card.assignee?.userId || "") ||
-    (userRole === "admin" && clientEditable !== (card.clientEditable !== false));
+    (staff && clientEditable !== (card.clientEditable !== false));
 
   function discardChanges() {
     setTitle(card.title);
@@ -250,7 +253,7 @@ export function CardDetailPanel({
       dueLabel: dueLabel.trim() || null,
       priority,
       assigneeId: assigneeId || null,
-      ...(userRole === "admin" ? { clientEditable } : {}),
+      ...(staff ? { clientEditable } : {}),
     });
   }
 
@@ -548,6 +551,7 @@ export function CardDetailPanel({
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
+          {/* Claude/MCP access is admin-only for now. */}
           {userRole === "admin" && (
             <OpenInClaudeMenu
               compact
@@ -572,7 +576,7 @@ export function CardDetailPanel({
           >
             {copiedKey === "task" ? <Check size={16} /> : <Link2 size={16} />}
           </HeaderButton>
-          {userRole === "admin" && (
+          {staff && (
             <HeaderButton
               disabled={saving}
               onClick={() =>
@@ -650,7 +654,7 @@ export function CardDetailPanel({
               <DueChip
                 dueDate={dueDate}
                 dueLabel={dueLabel || null}
-                today={new Date().toISOString().slice(0, 10)}
+                today={localYmd()}
                 isDone={list.toLowerCase() === "done"}
               />
             )}
@@ -929,7 +933,7 @@ export function CardDetailPanel({
                 onChange={(e) => handleStatusChange(e.target.value)}
                 disabled={saving || isLockedForClient}
                 aria-label="Status"
-                className="w-full cursor-pointer appearance-none rounded-lg py-2 pr-8 pl-8 text-[13px] font-medium outline-none transition duration-150 hover:brightness-[0.98] focus-visible:ring-2 focus-visible:ring-[#93C5FD] disabled:cursor-not-allowed disabled:opacity-60 [&>option]:bg-white [&>option]:text-[#18181B]"
+                className="w-full cursor-pointer appearance-none rounded-lg py-2 pr-8 pl-8 text-[13px] font-medium outline-none transition duration-150 hover:brightness-[0.98] focus-visible:ring-2 focus-visible:ring-[#93C5FD] disabled:cursor-not-allowed disabled:opacity-60 [&>option]:bg-white [&_option]:text-[#18181B] [&_optgroup]:text-[#71717A]"
                 style={{
                   background: statusTheme.soft,
                   color: statusTheme.text,
@@ -961,7 +965,7 @@ export function CardDetailPanel({
                 <div
                   className="relative"
                   title={
-                    assignee ? `${assignee.name} (${assignee.role === "admin" ? "Team" : "Client"})` : "Unassigned"
+                    assignee ? `${assignee.name} (${roleLabel(assignee.role)})` : "Unassigned"
                   }
                 >
                   <span className="pointer-events-none absolute top-1/2 left-2 z-10 -translate-y-1/2">
@@ -978,13 +982,17 @@ export function CardDetailPanel({
                     disabled={isLockedForClient}
                     onChange={(e) => setAssigneeId(e.target.value)}
                     aria-label="Assignee"
-                    className={`${fieldClass} cursor-pointer pl-9 text-transparent [&>option]:text-[#18181B]`}
+                    className={`${fieldClass} cursor-pointer pl-9 text-transparent [&_option]:text-[#18181B] [&_optgroup]:text-[#71717A]`}
                   >
                     <option value="">Unassigned</option>
-                    {assignableUsers.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.name} ({u.role === "admin" ? "Team" : "Client"})
-                      </option>
+                    {groupByRole(assignableUsers).map((g) => (
+                      <optgroup key={g.role} label={g.label}>
+                        {g.people.map((u) => (
+                          <option key={u.id} value={u.id}>
+                            {u.name} ({roleLabel(u.role)})
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                   {/* Visible label: the native select can't ellipsize, so long names were clipped under the arrow. */}
@@ -995,6 +1003,9 @@ export function CardDetailPanel({
                     } ${isLockedForClient ? "opacity-60" : ""}`}
                   >
                     <span className="truncate">{assignee ? assignee.name : "Unassigned"}</span>
+                    {assignee && (
+                      <span className="ml-1.5 shrink-0 text-[11px] text-[#A1A1AA]">{roleLabel(assignee.role)}</span>
+                    )}
                   </span>
                 </div>
               </DetailRow>
@@ -1103,7 +1114,7 @@ export function CardDetailPanel({
                 )}
               </DetailRow>
 
-              {userRole === "admin" && (
+              {staff && (
                 <label className="mx-1 mt-2 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-[#F1F1F4] bg-[#FAFAFA] px-3 py-2.5 transition-colors hover:bg-[#F4F4F5]">
                   <span>
                     <span className="block text-[13px] font-medium text-[#18181B]">Client can edit</span>
@@ -1226,15 +1237,16 @@ function MiniField({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
+const ROLE_TAG_STYLE: Record<string, string> = {
+  admin: "bg-[#18181B] text-white",
+  member: "bg-[#EFF6FF] text-[#1D4ED8]",
+  client: "bg-[#F5F3FF] text-[#6D28D9]",
+};
+
 function RoleTag({ role }: { role: string }) {
-  const team = role === "admin";
   return (
-    <span
-      className={`rounded-full px-1.5 py-px text-[10.5px] font-medium ${
-        team ? "bg-[#EFF6FF] text-[#1D4ED8]" : "bg-[#F5F3FF] text-[#6D28D9]"
-      }`}
-    >
-      {team ? "Team" : "Client"}
+    <span className={`rounded-full px-1.5 py-px text-[10.5px] font-medium ${ROLE_TAG_STYLE[role] ?? ROLE_TAG_STYLE.client}`}>
+      {roleLabel(role)}
     </span>
   );
 }

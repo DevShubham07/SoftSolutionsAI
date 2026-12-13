@@ -1,5 +1,6 @@
 "use client";
 
+import { ROLE_LABEL, groupByRole, isStaff, roleLabel as roleLabelOf } from "@/lib/roles";
 import {
   Activity,
   AlarmClock,
@@ -68,8 +69,11 @@ import {
   formatMinutes,
   initials,
   listTheme,
+  localYmd,
 } from "@/components/client/board-ui";
 import { NotificationsMenu } from "@/components/client/notifications-menu";
+import { TeamDashboard } from "@/components/client/team-dashboard";
+import { TeamReportsView } from "@/components/client/team-reports-view";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
@@ -86,7 +90,7 @@ interface BoardResponse {
     id: string;
     email: string;
     name: string;
-    role: "admin" | "client";
+    role: "admin" | "member" | "client";
     boardId: string | null;
   };
   availableBoards: { boardId: string; clientName: string; totalCards?: number }[];
@@ -539,7 +543,7 @@ export default function ClientBoardPage() {
       dueLabel: newDueLabel.trim() || null,
       priority: newPriority,
       assigneeId: newAssigneeId || null,
-      ...(data?.user.role === "admin" ? { clientEditable: newClientEditable } : {}),
+      ...(isStaff(data?.user.role) ? { clientEditable: newClientEditable } : {}),
     });
     setNewTitle("");
     setNewDesc("");
@@ -628,7 +632,7 @@ export default function ClientBoardPage() {
       if (!prev?.board) return prev;
       let pos = prev.board.cards.filter((c) => c.list === targetList && !c.archived).length;
       const nextCards = prev.board.cards.map((c) =>
-        c.list === sourceList && !c.archived && (prev.user.role === "admin" || c.clientEditable !== false)
+        c.list === sourceList && !c.archived && (isStaff(prev.user.role) || c.clientEditable !== false)
           ? { ...c, list: targetList, position: pos++ }
           : c
       );
@@ -745,6 +749,13 @@ export default function ClientBoardPage() {
     cards: [],
   };
   const isAdmin = user.role === "admin";
+  // Team members use this portal like clients (only their boards), but act as staff on issues.
+  const staff = isStaff(user.role);
+  // Team members get their own day-to-day dashboard (it carries its own greeting header).
+  const teamDashboard = staff && !isAdmin && hasBoard && view === "dashboard";
+  // ...and their own Reports (My report + reports across their boards).
+  const teamReports = staff && !isAdmin && hasBoard && view === "summary";
+  const roleLabel = ROLE_LABEL[user.role] ?? user.role;
 
   // Admins and multi-board clients move between boards in place; the URL follows so refresh preserves state.
   const switchBoard = (boardId: string, openCardId?: string) => {
@@ -814,7 +825,7 @@ export default function ClientBoardPage() {
       })()
     : boardLists;
   const scopeCards = combined ? clientBoards!.flatMap((b) => b.cards) : board.cards;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localYmd();
   const doneList = lists.find((l) => l.toLowerCase() === "done") || "Done";
 
   const keyPrefix =
@@ -986,7 +997,7 @@ export default function ClientBoardPage() {
           <Menu size={18} />
         </button>
         <div className="shrink-0">
-          <BrandMark area={isAdmin ? "Admin console" : "Client portal"} />
+          <BrandMark area={isAdmin ? "Admin console" : staff ? "Team workspace" : "Client portal"} />
         </div>
 
         <div className="mx-auto hidden min-w-0 max-w-xl flex-1 items-center sm:flex">
@@ -1090,7 +1101,7 @@ export default function ClientBoardPage() {
             <Avatar name={user.name} size={34} className="ring-2 ring-white shadow-sm" />
             <div className="leading-tight">
               <p className="max-w-36 truncate text-sm font-semibold text-[#09090B]">{user.name}</p>
-              <p className="text-xs capitalize text-[#71717A]">{user.role}</p>
+              <p className="text-xs text-[#71717A]">{roleLabel}</p>
             </div>
           </div>
 
@@ -1167,7 +1178,7 @@ export default function ClientBoardPage() {
                 <Avatar name={user.name} size={32} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-[13px] font-semibold text-[#09090B]">{user.name}</p>
-                  <p className="truncate text-[11px] capitalize text-[#71717A]">{user.role}</p>
+                  <p className="truncate text-[11px] text-[#71717A]">{roleLabel}</p>
                 </div>
               </div>
             )}
@@ -1356,7 +1367,7 @@ export default function ClientBoardPage() {
                       transition={{ type: "spring", stiffness: 380, damping: 36 }}
                     >
                       <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#E4E4E7] px-3">
-                        <BrandMark area={isAdmin ? "Admin console" : "Client portal"} />
+                        <BrandMark area={isAdmin ? "Admin console" : staff ? "Team workspace" : "Client portal"} />
                         <button
                           type="button"
                           onClick={() => setMobileNavOpen(false)}
@@ -1379,7 +1390,7 @@ export default function ClientBoardPage() {
 
         <main className="min-w-0 flex-1 p-4 sm:p-6">
           {/* Breadcrumb + title */}
-          <div className="mb-4 flex items-end justify-between gap-3 sm:mb-5 sm:flex-wrap">
+          <div className={`mb-4 flex items-end justify-between gap-3 sm:mb-5 sm:flex-wrap ${teamDashboard ? "hidden" : ""}`}>
             <div className="min-w-0">
               <nav className="flex items-center gap-1.5 text-sm text-[#71717A]">
                 {isAdmin ? (
@@ -1512,8 +1523,8 @@ export default function ClientBoardPage() {
             </div>
           )}
 
-          {/* Toolbar: chips + actions (hidden on Dashboard overview) */}
-          {view !== "dashboard" && (
+          {/* Toolbar: chips + actions (hidden on Dashboard overview and team Reports) */}
+          {view !== "dashboard" && !teamReports && (
           <div className="mb-4 flex items-center gap-2 sm:mb-5 sm:flex-wrap sm:gap-3">
             <div className="-mx-4 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-4 py-0.5 [mask-image:linear-gradient(to_right,#000_calc(100%-28px),transparent)] [scrollbar-width:none] sm:mx-0 sm:flex-none sm:flex-wrap sm:overflow-visible sm:px-0 sm:py-0 sm:[mask-image:none] [&::-webkit-scrollbar]:hidden">
               {filterItems.map((f) => {
@@ -1723,6 +1734,48 @@ export default function ClientBoardPage() {
                 })),
               ])
               .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+
+            if (teamDashboard) {
+              return (
+                <TeamDashboard
+                  userId={user.id}
+                  userName={user.name}
+                  boards={combinedBoards.map((b) => ({
+                    boardId: b.boardId,
+                    clientName: b.clientName,
+                    lists: b.lists.length ? b.lists : [...DEFAULT_LISTS],
+                  }))}
+                  entries={combinedEntries}
+                  activity={combinedActivity}
+                  today={today}
+                  saving={saving}
+                  onOpen={(boardId, cardId) => switchBoard(boardId, cardId)}
+                  onAssignToMe={(boardId, cardId) =>
+                    void mutateCard({ action: "assign", boardId, cardId, assigneeId: user.id })
+                  }
+                  onCreate={() => {
+                    setCreateList(lists[0] || "To do");
+                    setShowCreateModal(true);
+                  }}
+                  onOpenBoard={() => setView("kanban")}
+                  onOpenBoardById={(boardId) => {
+                    setBoardScope("board");
+                    switchBoard(boardId);
+                    setView("kanban");
+                  }}
+                  onCreateOnBoard={(boardId) => {
+                    const target = combinedBoards.find((b) => b.boardId === boardId);
+                    const open = () => {
+                      setCreateList(target?.lists[0] || "To do");
+                      setShowCreateModal(true);
+                    };
+                    // New issues are saved on the loaded board, so load the chosen one first.
+                    if (boardId === board.boardId) open();
+                    else void loadBoard(boardId).then(open);
+                  }}
+                />
+              );
+            }
 
             return (
               <div className="space-y-4">
@@ -2464,7 +2517,7 @@ export default function ClientBoardPage() {
                                 today={today}
                                 isDone={isDoneCol}
                                 index={cardIdx}
-                                draggable={isAdmin || card.clientEditable !== false}
+                                draggable={staff || card.clientEditable !== false}
                                 isDragging={dragCardId === card.id}
                                 showDropLine={false}
                                 dropLine={
@@ -2478,7 +2531,7 @@ export default function ClientBoardPage() {
                                 columnColor={theme.color}
                                 onOpen={() => openCard(card.id)}
                                 footerAction={
-                                  (isAdmin || card.clientEditable !== false) && !card.archived ? (
+                                  (staff || card.clientEditable !== false) && !card.archived ? (
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -2990,7 +3043,62 @@ export default function ClientBoardPage() {
           )}
 
           {/* =========================== VIEW: REPORTS =========================== */}
-          {view === "summary" && (() => {
+          {teamReports && (() => {
+            const reportBoards = data.allBoards && data.allBoards.length > 0
+              ? data.allBoards
+              : [{ boardId: board.boardId, clientName: board.clientName, lists, cards: board.cards }];
+            const tickets = reportBoards.flatMap((b) => {
+              const prefix = b.boardId.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase() || "TASK";
+              return b.cards.map((c, idx) => ({
+                ...c,
+                boardId: b.boardId,
+                clientName: b.clientName,
+                ticketKey: `${prefix}-${idx + 1}`,
+              }));
+            });
+            return (
+              <TeamReportsView
+                userId={user.id}
+                today={today}
+                tickets={tickets.filter((t) => !t.archived)}
+                boards={reportBoards.map((b) => {
+                  const bLists = b.lists.length ? b.lists : [...DEFAULT_LISTS];
+                  const bDone = bLists.find((l) => /done|complete|resolved|closed/i.test(l)) || "Done";
+                  const live = b.cards.filter((c) => !c.archived);
+                  return {
+                    boardId: b.boardId,
+                    clientName: b.clientName,
+                    lists: bLists,
+                    totalCards: live.length,
+                    completedCards: live.filter((c) => c.list === bDone).length,
+                    overdueCards: live.filter((c) => c.dueDate && c.dueDate < today && c.list !== bDone).length,
+                  };
+                })}
+                onSelectTicket={(t) => switchBoard(t.boardId, t.id)}
+                onJumpToIssues={(opts) => {
+                  setSearch("");
+                  setQuickFilter(
+                    opts?.onlyOverdue
+                      ? "overdue"
+                      : opts?.assignee === "__unassigned__"
+                        ? "unassigned"
+                        : opts?.assignee === user.id
+                          ? "mine"
+                          : "all"
+                  );
+                  if (opts?.boardId) {
+                    setBoardScope("board");
+                    switchBoard(opts.boardId);
+                  } else {
+                    setBoardScope("all");
+                  }
+                  setView("issues");
+                }}
+              />
+            );
+          })()}
+
+          {view === "summary" && !teamReports && (() => {
             const statusCounts = lists.map((l) => ({
               label: l,
               count: activeCards.filter((c) => c.list === l).length,
@@ -3315,10 +3423,14 @@ export default function ClientBoardPage() {
                   <Field label="Assignee">
                     <select value={newAssigneeId} onChange={(e) => setNewAssigneeId(e.target.value)} className={inputClass}>
                       <option value="">Unassigned</option>
-                      {assignableUsers.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.role === "admin" ? "Team" : "Client"})
-                        </option>
+                      {groupByRole(assignableUsers).map((g) => (
+                        <optgroup key={g.role} label={g.label}>
+                          {g.people.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name} ({roleLabelOf(u.role)})
+                            </option>
+                          ))}
+                        </optgroup>
                       ))}
                     </select>
                   </Field>
@@ -3370,7 +3482,7 @@ export default function ClientBoardPage() {
                   </Field>
                 </div>
 
-                {isAdmin && (
+                {staff && (
                   <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border-2 border-[#E4E4E7] px-4 py-3 transition hover:bg-[#FAFAFA]">
                     <span>
                       <span className="block text-sm font-semibold text-[#09090B]">Client can edit</span>

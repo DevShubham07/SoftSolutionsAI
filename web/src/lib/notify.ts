@@ -26,7 +26,7 @@ const IN_APP_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export interface NotifyActor {
   userId: string;
   name: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
 }
 
 export type NotifyEvent =
@@ -213,10 +213,10 @@ export async function notifyBoardEvent(input: NotifyInput): Promise<void> {
     ids.delete(input.actor.userId);
     if (ids.size === 0 && !includeAdmins) return;
 
-    const users = (await listNotificationUsers([...ids], includeAdmins)).filter(
+    const users = (await listNotificationUsers([...ids], includeAdmins, input.board.boardId)).filter(
       (u) =>
         u.id !== input.actor.userId &&
-        // Clients only ever hear about their own board.
+        // Clients and team members only ever hear about boards they're on.
         (u.role === "admin" ||
           u.boardId === input.board.boardId ||
           (u.boardIds || []).includes(input.board.boardId))

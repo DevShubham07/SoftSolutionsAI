@@ -55,7 +55,7 @@ export async function GET(request: Request) {
     const [board, assignableUsers, fullBoards] = await Promise.all([
       getBoard(targetBoardId),
       listAssignableUsers(targetBoardId),
-      session.role === "client" ? listUserBoardsFull(session) : Promise.resolve([]),
+      session.role !== "admin" ? listUserBoardsFull(session) : Promise.resolve([]),
     ]);
 
     if (!board) {
@@ -63,7 +63,7 @@ export async function GET(request: Request) {
     }
 
     const boardsWithCounts =
-      session.role === "client" && fullBoards.length > 0
+      session.role !== "admin" && fullBoards.length > 0
         ? fullBoards.map((b) => ({
             boardId: b.boardId,
             clientName: b.clientName,
@@ -81,7 +81,7 @@ export async function GET(request: Request) {
       },
       availableBoards: boardsWithCounts,
       allBoards:
-        session.role === "client"
+        session.role !== "admin"
           ? fullBoards.map((b) => ({
               boardId: b.boardId,
               clientName: b.clientName,

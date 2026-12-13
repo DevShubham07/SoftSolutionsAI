@@ -1,5 +1,6 @@
 "use client";
 
+import { roleLabel, groupByRole } from "@/lib/roles";
 import {
   Activity,
   AlarmClock,
@@ -68,6 +69,7 @@ import {
   avatarColor,
   initials,
   listTheme,
+  localYmd,
 } from "@/components/client/board-ui";
 import { NotificationsMenu } from "@/components/client/notifications-menu";
 import {
@@ -656,7 +658,7 @@ export default function AdminPanelPage() {
     );
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localYmd();
   const activeTickets = data.tickets.filter((t) => !t.archived);
   const totalTasks = activeTickets.length;
   const completedTasks = data.boards.reduce((acc, b) => acc + b.completedCards, 0);
@@ -3524,10 +3526,14 @@ export default function AdminPanelPage() {
                       className={`${createInputClass} cursor-pointer`}
                     >
                       <option value="">Unassigned</option>
-                      {people.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.name} ({u.role === "admin" ? "Team" : "Client"})
-                        </option>
+                      {groupByRole(people).map((g) => (
+                        <optgroup key={g.role} label={g.label}>
+                          {g.people.map((u) => (
+                            <option key={u.id} value={u.id}>
+                              {u.name} ({roleLabel(u.role)})
+                            </option>
+                          ))}
+                        </optgroup>
                       ))}
                     </select>
                   </Field>
@@ -4060,7 +4066,7 @@ function AssignMenu({
   onAssign,
 }: {
   ticketKey: string;
-  users: { id: string; name: string; role: "admin" | "client" }[];
+  users: { id: string; name: string; role: "admin" | "member" | "client" }[];
   currentUserId: string | null;
   disabled?: boolean;
   onAssign: (userId: string) => void;
@@ -4182,7 +4188,7 @@ function AssignMenu({
                 <button key={u.id} type="button" role="menuitem" onClick={() => pick(u.id)} className={itemClass}>
                   <Avatar name={u.name} size={22} />
                   <span className="min-w-0 flex-1 truncate">{u.name}</span>
-                  <span className="shrink-0 text-[11px] text-[#A1A1AA]">{u.role === "admin" ? "Team" : "Client"}</span>
+                  <span className="shrink-0 text-[11px] text-[#A1A1AA]">{roleLabel(u.role)}</span>
                 </button>
               ))}
             </div>

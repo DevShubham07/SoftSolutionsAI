@@ -30,7 +30,7 @@ interface BoardShareModalProps {
   boardId: string;
   boardName: string;
   currentUserId: string;
-  currentUserRole: "admin" | "client";
+  currentUserRole: "admin" | "member" | "client";
   onClose: () => void;
   onMembersChanged?: () => void;
 }

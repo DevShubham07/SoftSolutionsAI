@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import type { BoardCard } from "@/lib/client-storage";
-import { Avatar, PriorityIcon, avatarColor, initials, listTheme } from "@/components/client/board-ui";
+import { Avatar, PriorityIcon, avatarColor, initials, listTheme, localYmd } from "@/components/client/board-ui";
 
 export interface ReportBoardSummary {
   boardId: string;
@@ -259,7 +259,7 @@ export function AdminReportsView({
     // Schedule / due date health
     const in7Days = new Date();
     in7Days.setDate(in7Days.getDate() + 7);
-    const weekYmd = in7Days.toISOString().slice(0, 10);
+    const weekYmd = localYmd(in7Days);
     const dueSoon = activeOpen.filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= weekYmd);
     const upcoming = activeOpen.filter((t) => t.dueDate && t.dueDate > weekYmd);
     const noDue = activeOpen.filter((t) => !t.dueDate);

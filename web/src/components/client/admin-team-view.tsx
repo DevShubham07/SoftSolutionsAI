@@ -13,16 +13,24 @@ import {
   ShieldCheck,
   UserCheck,
   UserPlus,
+  UsersRound,
   Users,
   X,
 } from "lucide-react";
 import { Avatar, StatCard } from "@/components/client/board-ui";
+import { ROLE_LABEL, type UserRole } from "@/lib/roles";
+
+const ROLE_BADGE: Record<UserRole, string> = {
+  admin: "bg-[#18181B] text-white",
+  member: "border border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]",
+  client: "border border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B]",
+};
 
 export interface AdminTeamUser {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
   boardId: string | null;
   boardIds?: string[];
   active?: boolean;
@@ -48,8 +56,8 @@ export function AdminTeamView({
   onUsersUpdated,
 }: AdminTeamViewProps) {
   const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState<"all" | "admin" | "client">("all");
-  const [teamPane, setTeamPane] = useState<"all" | "admins" | "clients" | "active" | null>(null);
+  const [roleFilter, setRoleFilter] = useState<"all" | "admin" | "member" | "client">("all");
+  const [teamPane, setTeamPane] = useState<"all" | "admins" | "team" | "clients" | "active" | null>(null);
   const [paneSearch, setPaneSearch] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<AdminTeamUser | null>(null);
@@ -57,7 +65,7 @@ export function AdminTeamView({
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<"admin" | "client">("client");
+  const [role, setRole] = useState<"admin" | "member" | "client">("client");
   const [active, setActive] = useState(true);
   const [selectedBoards, setSelectedBoards] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -181,13 +189,14 @@ export function AdminTeamView({
   }
 
   const adminCount = users.filter((u) => u.role === "admin").length;
-  const clientCount = users.filter((u) => u.role !== "admin").length;
+  const teamCount = users.filter((u) => u.role === "member").length;
+  const clientCount = users.filter((u) => u.role === "client").length;
   const activeCount = users.filter((u) => u.active !== false).length;
 
   return (
     <div className="space-y-5">
       {/* KPI strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <StatCard
           icon={<Users size={16} />}
           label="Total users"
@@ -208,6 +217,17 @@ export function AdminTeamView({
           onClick={() => {
             setPaneSearch("");
             setTeamPane((p) => (p === "admins" ? null : "admins"));
+          }}
+        />
+        <StatCard
+          icon={<UsersRound size={16} />}
+          label="Team members"
+          value={teamCount}
+          color="#1D4ED8"
+          active={teamPane === "team"}
+          onClick={() => {
+            setPaneSearch("");
+            setTeamPane((p) => (p === "team" ? null : "team"));
           }}
         />
         <StatCard
@@ -253,6 +273,7 @@ export function AdminTeamView({
               [
                 { id: "all", label: `All (${users.length})` },
                 { id: "admin", label: `Admins (${adminCount})` },
+                { id: "member", label: `Team (${teamCount})` },
                 { id: "client", label: `Clients (${clientCount})` },
               ] as const
             ).map((f) => (
@@ -315,13 +336,9 @@ export function AdminTeamView({
                           <p className="truncate text-xs text-[#71717A]">{u.email}</p>
                         </div>
                         <span
-                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            u.role === "admin"
-                              ? "bg-[#18181B] text-white"
-                              : "border border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B]"
-                          }`}
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${ROLE_BADGE[u.role] ?? ROLE_BADGE.client}`}
                         >
-                          {u.role === "admin" ? "Admin" : "Client"}
+                          {ROLE_LABEL[u.role] ?? u.role}
                         </span>
                       </div>
 
@@ -412,13 +429,9 @@ export function AdminTeamView({
                     </td>
                     <td className="px-4 py-3">
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                          u.role === "admin"
-                            ? "bg-[#18181B] text-white"
-                            : "border border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B]"
-                        }`}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${ROLE_BADGE[u.role] ?? ROLE_BADGE.client}`}
                       >
-                        {u.role === "admin" ? "Admin" : "Client"}
+                        {ROLE_LABEL[u.role] ?? u.role}
                       </span>
                     </td>
                     <td className="px-4 py-3">
@@ -514,6 +527,13 @@ export function AdminTeamView({
                     soft: "#F5F3FF",
                     icon: <ShieldCheck size={15} />,
                   },
+                  team: {
+                    title: "Team members",
+                    count: teamCount,
+                    color: "#1D4ED8",
+                    soft: "#EFF6FF",
+                    icon: <UsersRound size={15} />,
+                  },
                   clients: {
                     title: "Clients",
                     count: clientCount,
@@ -533,7 +553,8 @@ export function AdminTeamView({
                 const pq = paneSearch.trim().toLowerCase();
                 const paneUsers = users.filter((u) => {
                   if (teamPane === "admins" && u.role !== "admin") return false;
-                  if (teamPane === "clients" && u.role === "admin") return false;
+                  if (teamPane === "team" && u.role !== "member") return false;
+                  if (teamPane === "clients" && u.role !== "client") return false;
                   if (teamPane === "active" && u.active === false) return false;
                   if (!pq) return true;
                   return `${u.name} ${u.email} ${u.role}`.toLowerCase().includes(pq);
@@ -616,13 +637,9 @@ export function AdminTeamView({
                                 </div>
                                 <div className="flex shrink-0 flex-col items-end gap-1">
                                   <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                      u.role === "admin"
-                                        ? "bg-[#18181B] text-white"
-                                        : "border border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B]"
-                                    }`}
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${ROLE_BADGE[u.role] ?? ROLE_BADGE.client}`}
                                   >
-                                    {u.role === "admin" ? "Admin" : "Client"}
+                                    {ROLE_LABEL[u.role] ?? u.role}
                                   </span>
                                   <span
                                     className={`text-[10px] font-medium ${
@@ -682,7 +699,7 @@ export function AdminTeamView({
                     <p className="truncate text-xs text-[#71717A]">
                       {editingUser
                         ? `${editingUser.email} · Manage role, status & boards`
-                        : "Provision a new client or admin account directly"}
+                        : "Provision a client, team member or admin account directly"}
                     </p>
                   </div>
                 </div>
@@ -745,12 +762,20 @@ export function AdminTeamView({
                   <label className="mb-1 block text-xs font-semibold text-[#09090B]">Role</label>
                   <select
                     value={role}
-                    onChange={(e) => setRole(e.target.value as "admin" | "client")}
+                    onChange={(e) => setRole(e.target.value as UserRole)}
                     className="h-9 w-full cursor-pointer rounded-lg border border-[#E4E4E7] bg-white px-3 text-sm text-[#09090B] outline-none focus:border-[#18181B]"
                   >
                     <option value="client">Client (selected boards)</option>
+                    <option value="member">Team member (selected boards)</option>
                     <option value="admin">Admin (all boards + console)</option>
                   </select>
+                  <p className="mt-1 text-[11px] leading-snug text-[#71717A]">
+                    {role === "admin"
+                      ? "Sees every board and manages users & settings."
+                      : role === "member"
+                        ? "Internal staff (e.g. marketing). Only sees the boards below, and can edit any issue on them."
+                        : "A customer. Only sees the boards below, and only issues the team leaves editable."}
+                  </p>
                 </div>
               </div>
 
@@ -769,7 +794,7 @@ export function AdminTeamView({
                 </label>
               )}
 
-              {role === "client" && (
+              {role !== "admin" && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-semibold text-[#09090B]">

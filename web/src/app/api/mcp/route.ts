@@ -12,6 +12,7 @@ import {
   updateBoardWithRetry,
   userCanAccessBoard,
 } from "@/lib/client-storage";
+import { isStaff } from "@/lib/roles";
 import { notifyBoardEvent } from "@/lib/notify";
 
 interface JsonRpcRequest {
@@ -48,7 +49,7 @@ function cardKey(board: BoardData, cardId: string): string {
 
 /** Finds a task by its issue key (e.g. "SOFT-2") across the boards the user can open. */
 async function findCardByKey(
-  sessionLike: { userId: string; role: "admin" | "client"; boardId: string | null },
+  sessionLike: { userId: string; role: "admin" | "member" | "client"; boardId: string | null },
   rawKey: string
 ): Promise<{ boardId: string; cardId: string } | null> {
   const m = rawKey.trim().toUpperCase().match(/^([A-Z0-9]+)-(\d+)$/);
@@ -341,7 +342,7 @@ async function executeTool(
       }
       const existing = board.cards.find((c) => c.id === cardId);
       if (!existing) throw new Error(`Task '${cardId}' not found.`);
-      if (user.role !== "admin" && existing.clientEditable === false) {
+      if (!isStaff(user.role) && existing.clientEditable === false) {
         throw new Error("This task is locked by an admin and cannot be moved by a client.");
       }
       fromList = existing.list;
@@ -508,7 +509,7 @@ export async function POST(request: Request) {
 }
 
 async function buildDashboard(
-  sessionLike: { userId: string; role: "admin" | "client"; boardId: string | null },
+  sessionLike: { userId: string; role: "admin" | "member" | "client"; boardId: string | null },
   origin: string
 ) {
   const boards = await listUserBoardsFull(sessionLike);

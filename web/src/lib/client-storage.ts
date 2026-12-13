@@ -9,7 +9,7 @@ export interface CardComment {
   id: string;
   authorId: string;
   authorName: string;
-  authorRole: "admin" | "client";
+  authorRole: "admin" | "member" | "client";
   body: string;
   createdAt: string;
   /** Set on replies: the id of the top-level comment this reply belongs to. */
@@ -20,7 +20,7 @@ export interface CardHistory {
   id: string;
   actorId: string;
   actorName: string;
-  actorRole: "admin" | "client";
+  actorRole: "admin" | "member" | "client";
   action: string;
   details: string;
   timestamp: string;
@@ -30,7 +30,7 @@ export interface CardWorklog {
   id: string;
   authorId: string;
   authorName: string;
-  authorRole: "admin" | "client";
+  authorRole: "admin" | "member" | "client";
   timeSpentMinutes: number;
   workDate: string;
   note: string;
@@ -40,7 +40,7 @@ export interface CardWorklog {
 export interface CardAssignee {
   userId: string;
   name: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
 }
 
 export interface BoardCard {
@@ -59,7 +59,7 @@ export interface BoardCard {
   createdBy: string;
   /** User id of the reporter. Older cards lack it; fall back to the "created" history entry. */
   createdById?: string;
-  createdByRole?: "admin" | "client";
+  createdByRole?: "admin" | "member" | "client";
   createdAt: string;
   updatedAt: string;
   comments: CardComment[];
@@ -129,7 +129,7 @@ export interface StoredUser {
   id: string;
   email: string;
   name: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
   boardId: string | null;
   boardIds?: string[];
   salt: string;
@@ -173,7 +173,7 @@ export interface AssignableUser {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
   boardId: string | null;
 }
 
@@ -252,8 +252,8 @@ export async function listAssignableUsers(boardId?: string | null): Promise<Assi
         active: { $ne: false },
         $or: [
           { role: "admin" as const },
-          { role: "client" as const, boardId },
-          { role: "client" as const, boardIds: boardId },
+          { role: { $in: ["client", "member"] as ("client" | "member")[] }, boardId },
+          { role: { $in: ["client", "member"] as ("client" | "member")[] }, boardIds: boardId },
           ...(memberIds.length > 0 ? [{ id: { $in: memberIds } }] : []),
         ],
       }
@@ -374,15 +374,20 @@ export async function getUserById(id: string): Promise<StoredUser | null> {
   return users.findOne({ id }, { projection: { _id: 0 } });
 }
 
-/** Active users matching the given ids, plus every active admin when includeAdmins is set. */
+/** Active users matching the given ids, plus every active admin (and the board's team members,
+ *  when teamBoardId is given) when includeAdmins is set. */
 export async function listNotificationUsers(
   ids: string[],
-  includeAdmins: boolean
+  includeAdmins: boolean,
+  teamBoardId?: string | null
 ): Promise<StoredUser[]> {
   const { users } = await getCollections();
   const or: Record<string, unknown>[] = [];
   if (ids.length > 0) or.push({ id: { $in: ids } });
   if (includeAdmins) or.push({ role: "admin" });
+  if (includeAdmins && teamBoardId) {
+    or.push({ role: "member", $or: [{ boardId: teamBoardId }, { boardIds: teamBoardId }] });
+  }
   if (or.length === 0) return [];
   return users
     .find({ active: { $ne: false }, $or: or }, { projection: { _id: 0, salt: 0, passwordHash: 0 } })
@@ -464,10 +469,10 @@ export async function deleteInAppNotifications(userId: string, ids: string[] | "
 // Board members & invites
 // ---------------------------------------------------------------------------
 
-/** Lists all boards a user can access (all boards for admin, own + invited boards for client). */
+/** Lists all boards a user can access (all boards for admin; own + added boards for team members and clients). */
 export async function listUserBoards(user: {
   userId: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
   boardId: string | null;
 }): Promise<{ boardId: string; clientName: string }[]> {
   if (user.role === "admin") {
@@ -492,7 +497,7 @@ export async function listUserBoards(user: {
 /** Fetches full BoardData for every board a client user can access (for combined dashboard & sidebar counts). */
 export async function listUserBoardsFull(user: {
   userId: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
   boardId: string | null;
 }): Promise<BoardData[]> {
   if (user.role === "admin") {
@@ -515,7 +520,7 @@ export async function listUserBoardsFull(user: {
 
 /** Checks whether a user has access to the given boardId. */
 export async function userCanAccessBoard(
-  user: { userId: string; role: "admin" | "client"; boardId: string | null },
+  user: { userId: string; role: "admin" | "member" | "client"; boardId: string | null },
   boardId: string
 ): Promise<boolean> {
   if (user.role === "admin") return true;
@@ -525,7 +530,7 @@ export async function userCanAccessBoard(
     users.findOne({ id: user.userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } }),
     boards.findOne({ boardId, archived: true }, { projection: { _id: 1 } }),
   ]);
-  // Clients lose all access to an archived board until an admin restores it.
+  // Clients and team members lose all access to an archived board until an admin restores it.
   if (archived) return false;
   if (board) return true;
   if (dbUser?.boardId === boardId) return true;
@@ -539,7 +544,7 @@ export async function listBoardMembers(boardId: string): Promise<BoardMember[]> 
     boards.findOne({ boardId }, { projection: { _id: 0, members: 1 } }),
     users
       .find(
-        { active: { $ne: false }, role: "client", $or: [{ boardId }, { boardIds: boardId }] },
+        { active: { $ne: false }, role: { $in: ["client", "member"] }, $or: [{ boardId }, { boardIds: boardId }] },
         { projection: { _id: 0, id: 1, email: 1, name: 1, createdAt: 1 } }
       )
       .toArray(),
@@ -796,7 +801,7 @@ export interface AdminUserSummary {
   id: string;
   name: string;
   email: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
   boardId: string | null;
   boardIds: string[];
   active: boolean;

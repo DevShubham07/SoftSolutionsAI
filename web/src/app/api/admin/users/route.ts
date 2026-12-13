@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getSessionFromCookies, hashPassword } from "@/lib/client-auth";
+import { type UserRole, isUserRole } from "@/lib/roles";
 import {
   StoredUser,
   addMemberToBoard,
@@ -26,14 +27,15 @@ export async function POST(request: Request) {
       name?: string;
       email?: string;
       password?: string;
-      role?: "admin" | "client";
+      role?: "admin" | "member" | "client";
       boardIds?: string[];
     };
 
     const name = String(body.name || "").trim();
     const email = String(body.email || "").trim().toLowerCase();
     const password = String(body.password || "");
-    const role: "admin" | "client" = body.role === "admin" ? "admin" : "client";
+    // Team members and clients both see only the boards listed in boardIds; admins see everything.
+    const role: UserRole = isUserRole(body.role) ? body.role : "client";
     const boardIds = Array.isArray(body.boardIds)
       ? Array.from(new Set(body.boardIds.map((b) => String(b).trim()).filter(Boolean)))
       : [];
@@ -69,7 +71,7 @@ export async function POST(request: Request) {
     };
 
     await createUser(newUser);
-    if (role === "client") {
+    if (role !== "admin") {
       for (const boardId of boardIds) {
         await addMemberToBoard(boardId, { id: newUser.id, email: newUser.email, name: newUser.name }, "member");
       }
@@ -96,7 +98,7 @@ export async function PATCH(request: Request) {
     const body = (await request.json()) as {
       userId?: string;
       name?: string;
-      role?: "admin" | "client";
+      role?: "admin" | "member" | "client";
       active?: boolean;
       password?: string;
       boardIds?: string[];
@@ -116,7 +118,10 @@ export async function PATCH(request: Request) {
     if (typeof body.name === "string" && body.name.trim()) {
       setFields.name = body.name.trim();
     }
-    if (body.role === "admin" || body.role === "client") {
+    if (isUserRole(body.role)) {
+      if (userId === session.userId && body.role !== "admin") {
+        return NextResponse.json({ error: "You cannot remove your own admin role" }, { status: 400 });
+      }
       setFields.role = body.role;
     }
     if (typeof body.active === "boolean") {

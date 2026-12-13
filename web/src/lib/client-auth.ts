@@ -9,7 +9,7 @@ export interface SessionUser {
   userId: string;
   email: string;
   name: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
   boardId: string | null;
   exp: number;
 }
@@ -59,7 +59,7 @@ export function signSession(user: {
   id: string;
   email: string;
   name: string;
-  role: "admin" | "client";
+  role: "admin" | "member" | "client";
   boardId: string | null;
 }): string {
   const payload: SessionUser = {
