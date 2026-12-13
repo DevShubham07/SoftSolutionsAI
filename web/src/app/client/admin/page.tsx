@@ -1373,10 +1373,9 @@ export default function AdminPanelPage() {
                     ))}
                   </div>
 
-                  <div
-                    className="-mx-2.5 mt-3 divide-y divide-[#F1F1F4] lg:max-h-[26rem] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
-                    data-lenis-prevent
-                  >
+                  {/* No data-lenis-prevent / overscroll-contain: with Lenis allowNestedScroll the list scrolls
+                      while it can, then the wheel hands off to the page at either end. */}
+                  <div className="-mx-2.5 mt-3 divide-y divide-[#F1F1F4] lg:max-h-[26rem] lg:overflow-y-auto lg:pr-1">
                     {shownAttention.length === 0 ? (
                       <div className="flex flex-col items-center py-10 text-center">
                         <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#DCFFF1] text-[#1F845A]">
@@ -1478,10 +1477,7 @@ export default function AdminPanelPage() {
                     title="Due soon"
                     count={deadlineGroups.reduce((n, g) => n + g.items.length, 0)}
                   />
-                  <div
-                    className="-mx-2.5 mt-3 space-y-4 lg:max-h-[29rem] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
-                    data-lenis-prevent
-                  >
+                  <div className="-mx-2.5 mt-3 space-y-4 lg:max-h-[29rem] lg:overflow-y-auto lg:pr-1">
                     {deadlineGroups.every((g) => g.items.length === 0) ? (
                       <EmptyState icon={<CalendarClock size={22} />} text="No open issues due in the next 30 days." />
                     ) : (
@@ -1612,10 +1608,7 @@ export default function AdminPanelPage() {
                     </button>
                   </div>
 
-                  <div
-                    className="mt-4 lg:max-h-[32rem] lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
-                    data-lenis-prevent
-                  >
+                  <div className="mt-4 lg:max-h-[32rem] lg:overflow-y-auto lg:pr-1">
                     {feedItems.length === 0 ? (
                       <EmptyState icon={<Activity size={22} />} text="No activity yet." />
                     ) : (
