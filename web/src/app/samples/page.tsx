@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { SamplesHero } from "@/components/sections/samples-hero";
-import { Voyage } from "@/components/sections/voyage";
+import { Projects } from "@/components/sections/projects";
 import { WorkingWithUs } from "@/components/sections/working-with-us";
 import { Cta } from "@/components/sections/cta";
 import { STOPS } from "@/components/sections/voyage/data";
@@ -8,7 +8,7 @@ import { SITE } from "@/lib/site";
 
 // Title/description/OG carried over from the current samples.html.
 const description =
-  "The sites we have built and shipped — Uptownie, DhanBoost and Swashaa running live for their businesses, plus six more we built in-house. Open any of them and click through the real thing, right on the page.";
+  "Sites and software we have built and shipped, by industry: restaurants, schools, B2B brands and custom software. Uptownie, DhanBoost and Swashaa run live for their businesses, plus six more we built in-house.";
 const ogDescription =
   "Example builds you can open and click through live. Every SoftSolutionsAI project is custom — these show the range.";
 
@@ -73,7 +73,7 @@ export default function SamplesPage() {
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
       <SamplesHero />
-      <Voyage />
+      <Projects />
       <WorkingWithUs />
       <Cta first="Want one of these" second="for your business?" lead="Tell us what's broken. An engineer replies — not a sales team." />
     </>

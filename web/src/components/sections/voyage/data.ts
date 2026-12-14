@@ -1,6 +1,20 @@
+export type IndustryId = "restaurant" | "school" | "b2b" | "custom" | "builders";
+
+export type Industry = { id: IndustryId; label: string; blurb: string };
+
+/** The Work page is grouped by these, in this order. A group with no stops shows an open-slot card instead. */
+export const INDUSTRIES: Industry[] = [
+  { id: "restaurant", label: "Restaurants", blurb: "Marketing, bookings and guest CRM that fill tables, not just feeds." },
+  { id: "school", label: "Schools", blurb: "School ERPs and admissions sites that admins, teachers and parents actually use." },
+  { id: "b2b", label: "B2B", blurb: "Storefronts and catalogs built to move hundreds of products without getting messy." },
+  { id: "custom", label: "Custom software", blurb: "Lending platforms, developer tools and AI workspaces built from scratch." },
+  { id: "builders", label: "Builders", blurb: "Project sites, inventory and buyer portals for real-estate builders." },
+];
+
 export type Stop = {
   slug: string;
   name: string;
+  industry: IndustryId;
   kind: "client" | "in-house";
   category: string;
   line: string;
@@ -24,9 +38,10 @@ const demo = (sub: string, embed: string) => ({
 });
 
 // Names, categories and copy from the current samples.html (descriptions condensed to one line each).
-export const STOPS: Stop[] = [
+const ALL: Stop[] = [
   {
     slug: "uptownie",
+    industry: "b2b",
     name: "Uptownie",
     kind: "client",
     category: "D2C fashion · womenswear",
@@ -36,6 +51,7 @@ export const STOPS: Stop[] = [
   },
   {
     slug: "dhanboost",
+    industry: "custom",
     name: "DhanBoost",
     kind: "client",
     category: "FinTech · digital lending",
@@ -45,6 +61,7 @@ export const STOPS: Stop[] = [
   },
   {
     slug: "swashaa",
+    industry: "b2b",
     name: "Swashaa",
     kind: "client",
     category: "E-commerce · demi-fine jewellery",
@@ -57,6 +74,7 @@ export const STOPS: Stop[] = [
   },
   {
     slug: "dinevibes",
+    industry: "restaurant",
     name: "DineVibe Studio",
     kind: "in-house",
     category: "Hospitality · restaurant growth",
@@ -68,6 +86,7 @@ export const STOPS: Stop[] = [
   },
   {
     slug: "eschool365",
+    industry: "school",
     name: "E-School 365",
     kind: "in-house",
     category: "Education · school ERP",
@@ -77,6 +96,7 @@ export const STOPS: Stop[] = [
   },
   {
     slug: "redwood",
+    industry: "school",
     name: "Redwood School",
     kind: "in-house",
     category: "Education · school website",
@@ -86,6 +106,7 @@ export const STOPS: Stop[] = [
   },
   {
     slug: "solene",
+    industry: "b2b",
     name: "Solène",
     kind: "in-house",
     category: "E-commerce · D2C skincare",
@@ -95,6 +116,7 @@ export const STOPS: Stop[] = [
   },
   {
     slug: "vector",
+    industry: "custom",
     name: "Vector",
     kind: "in-house",
     category: "SaaS · developer platform",
@@ -104,6 +126,7 @@ export const STOPS: Stop[] = [
   },
   {
     slug: "atlas",
+    industry: "custom",
     name: "Atlas",
     kind: "in-house",
     category: "SaaS · AI workspace",
@@ -112,6 +135,12 @@ export const STOPS: Stop[] = [
     poster: { src: "/samples/previews/atlas.jpg", alt: "The Atlas AI workspace dashboard" },
   },
 ];
+
+const ORDER = INDUSTRIES.map((x) => x.id);
+/** Sorted by industry (stable, so order within an industry is the order above). */
+export const STOPS: Stop[] = [...ALL].sort((a, b) => ORDER.indexOf(a.industry) - ORDER.indexOf(b.industry));
+
+export const stopsIn = (id: IndustryId) => STOPS.filter((s) => s.industry === id);
 
 export const KIND_LABEL = { client: "Live client site", "in-house": "Built in-house" } as const;
 
