@@ -54,6 +54,7 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: csp(false) },
         ],
       },
+      { source: "/api/:path*", headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }] },
       { source: "/samples/sites/:demo(vector|solene|atlas).html", headers: evalCsp },
       ...EVAL_DEMOS.map((sub) => ({ source: "/:path*", has: host(sub), headers: evalCsp })),
     ];

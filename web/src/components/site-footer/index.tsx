@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { SITE } from "@/lib/site";
 
 type FooterLink = { label: string; href: string };
@@ -46,6 +49,11 @@ const COLUMNS: { title: string; links: FooterLink[] }[] = [
  * so the page lifts off it. On phones and short screens it is a plain static footer.
  */
 export function SiteFooter() {
+  const pathname = usePathname();
+  if (pathname?.startsWith("/client")) {
+    return null;
+  }
+
   return (
     <footer className="relative z-0 overflow-hidden bg-paper [@media(min-width:768px)_and_(min-height:680px)]:sticky [@media(min-width:768px)_and_(min-height:680px)]:bottom-0">
       <div className="shell pt-16 md:pt-20">

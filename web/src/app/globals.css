@@ -156,3 +156,17 @@
     }
   }
 }
+
+/* Client workspace (board/admin): remap site tokens to the task-app palette so shared components match. */
+.workspace-theme {
+  --color-ink: #172b4d;
+  --color-ink-hover: #0c66e4;
+  --color-graphite: #44546f;
+  --color-mute: #626f86;
+  --color-hair: #dcdfe4;
+  --color-stone: #f1f2f4;
+  --color-stone-2: #dcdfe4;
+  --color-accent: #388bff;
+  --color-accent-ink: #0c66e4;
+  --color-accent-wash: #e9f2ff;
+}
