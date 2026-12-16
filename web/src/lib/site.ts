@@ -9,7 +9,7 @@ export const SITE = {
     encodeURIComponent("Hi — I'd like to talk to an engineer directly about a project."),
   phone: "tel:+919258494901",
   phoneDisplay: "+91 92584 94901",
-  email: "info.softsolutionsai@gmail.com",
+  email: "admin.softsolutionsai@gmail.com",
   nav: [
     { label: "Work", href: "/samples" },
     { label: "Services", href: "/#services" },
