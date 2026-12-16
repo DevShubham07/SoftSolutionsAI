@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getSessionFromCookies } from "@/lib/client-auth";
+import { isStaff } from "@/lib/roles";
 import {
   DEFAULT_LISTS,
   createBoard,
@@ -201,8 +202,9 @@ export async function PATCH(request: Request) {
     }
 
     if (action === "rename_board") {
-      if (session.role !== "admin") {
-        return NextResponse.json({ error: "Only administrators can rename boards" }, { status: 403 });
+      // Admins and team members (on boards they can open, checked above); clients can't rename.
+      if (!isStaff(session.role)) {
+        return NextResponse.json({ error: "Only the team can rename boards" }, { status: 403 });
       }
       const name = String(body.name || "").replace(/\s+/g, " ").trim();
       if (!name || name.length > 60) {

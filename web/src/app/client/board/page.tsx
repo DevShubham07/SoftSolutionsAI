@@ -77,6 +77,9 @@ import { TeamReportsView } from "@/components/client/team-reports-view";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { ResizableSidebar } from "@/components/client/resizable-sidebar";
+import { InlineBoardName } from "@/components/client/inline-board-name";
+import { usePortalTitle } from "@/lib/use-portal-title";
 import { DescriptionEditor } from "@/components/client/description-editor";
 import { loginHrefForCurrentPage } from "@/lib/client-links";
 import { buildBoardClaudePrompt } from "@/lib/claude-prompt";
@@ -506,6 +509,37 @@ export default function ClientBoardPage() {
     }
   }
 
+  /** Moves an issue to another board, then closes it here (it no longer belongs to this board). */
+  async function moveCardToBoard(cardId: string, toBoardId: string) {
+    if (!data?.board) return;
+    setSaving(true);
+    setErrorMsg("");
+    try {
+      const res = await fetch("/api/card", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          action: "move_to_board",
+          boardId: ownerBoard(cardId)?.boardId || data.board.boardId,
+          cardId,
+          toBoardId,
+        }),
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        setErrorMsg(errJson.error || "Could not move the issue");
+        return;
+      }
+      setSelectedCardId(null);
+      setActiveIssueId(null);
+      setHighlightCommentId(null);
+      await loadBoard(data.board.boardId);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function mutateBoard(payload: Record<string, unknown>) {
     if (!data?.board) return;
     setSaving(true);
@@ -529,6 +563,25 @@ export default function ClientBoardPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  /** Renames the open board from the breadcrumb. Returns false (keeping the field open) on failure. */
+  async function renameBoard(name: string): Promise<boolean> {
+    if (!data?.board) return false;
+    setErrorMsg("");
+    const res = await fetch("/api/board", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ action: "rename_board", boardId: data.board.boardId, name }),
+    });
+    if (!res.ok) {
+      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+      setErrorMsg(errJson.error || "Could not rename board");
+      return false;
+    }
+    await loadBoard(data.board.boardId);
+    return true;
   }
 
   async function handleCreateCard(e: FormEvent, listName: string) {
@@ -684,6 +737,9 @@ export default function ClientBoardPage() {
     setCreateList(listName || data?.board?.lists[0] || "To do");
     setShowCreateModal(true);
   }
+
+  // Tab title follows who is signed in: Admin Console, Team Workspace or Client Portal.
+  usePortalTitle(data?.user.role, data?.board?.clientName);
 
   if (loading) {
     return <BoardSkeleton />;
@@ -1059,7 +1115,7 @@ export default function ClientBoardPage() {
             </>
           )}
 
-          {isAdmin && (
+          {staff && (
             <OpenInClaudeMenu
               onOpenMcp={() => setShowMcpModal(true)}
               getPrompt={() =>
@@ -1339,11 +1395,7 @@ export default function ClientBoardPage() {
           );
           return (
             <>
-              <aside className="hidden shrink-0 flex-col justify-between border-r border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:w-64">
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
-                  {renderSidebar(() => {})}
-                </div>
-              </aside>
+              <ResizableSidebar>{renderSidebar(() => {})}</ResizableSidebar>
 
               <AnimatePresence>
                 {mobileNavOpen && (
@@ -1407,7 +1459,17 @@ export default function ClientBoardPage() {
                   <span>Projects</span>
                 )}
                 <span className="text-[#B3B9C4]">/</span>
-                <span className="font-medium text-[#52525B]">{combined ? "All boards" : board.clientName}</span>
+                {combined ? (
+                  <span className="font-medium text-[#52525B]">All boards</span>
+                ) : (
+                  <InlineBoardName
+                    key={board.boardId}
+                    name={board.clientName}
+                    canEdit={staff}
+                    onRename={renameBoard}
+                    className="font-medium text-[#52525B]"
+                  />
+                )}
               </nav>
               <AnimatePresence mode="wait">
                 <motion.h1
@@ -3031,6 +3093,8 @@ export default function ClientBoardPage() {
                     userRole={user.role}
                     saving={saving}
                     onMutate={mutateCard}
+                    moveTargets={staff ? availableBoards : undefined}
+                    onMoveToBoard={(toBoardId) => moveCardToBoard(activeIssue.id, toBoardId)}
                   />
                 ) : (
                   <EmptyState
@@ -3952,6 +4016,8 @@ export default function ClientBoardPage() {
                   setHighlightCommentId(null);
                 }}
                 onMutate={mutateCard}
+                moveTargets={staff ? availableBoards : undefined}
+                onMoveToBoard={(toBoardId) => moveCardToBoard(selectedCard.id, toBoardId)}
               />
             </motion.aside>
           </div>
@@ -3969,7 +4035,7 @@ export default function ClientBoardPage() {
         />
       )}
 
-      {isAdmin && showMcpModal && <ClaudeMcpModal onClose={() => setShowMcpModal(false)} />}
+      {staff && showMcpModal && <ClaudeMcpModal onClose={() => setShowMcpModal(false)} />}
 
       {/* Saving toast */}
       <AnimatePresence>

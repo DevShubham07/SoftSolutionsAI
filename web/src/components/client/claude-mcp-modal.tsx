@@ -324,10 +324,10 @@ export function ClaudeMcpModal({ onClose }: ClaudeMcpModalProps) {
                 if your computer can open it in a browser.
               </li>
               <li>
-                The token works like a password for your admin account. Don&apos;t share it. If it&apos;s lost, delete it
+                The token works like a password for your account. Don&apos;t share it. If it&apos;s lost, delete it
                 below and create a new one.
               </li>
-              <li>Only admin accounts can connect Claude.</li>
+              <li>Admins and team members can connect Claude. Team members only reach the boards they&apos;re on.</li>
             </ul>
           </div>
 

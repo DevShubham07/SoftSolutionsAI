@@ -6,6 +6,7 @@ import {
   StoredUser,
   addMemberToBoard,
   createUser,
+  deleteUserAccount,
   findUserByEmail,
   getUserById,
   listAllUsersForAdmin,
@@ -157,6 +158,54 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: true, users });
   } catch (err) {
     console.error("Admin update user error:", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  const session = await getSessionFromCookies();
+  if (!session) {
+    return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+  }
+  if (session.role !== "admin") {
+    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+  }
+
+  try {
+    const body = (await request.json().catch(() => ({}))) as { userId?: string; confirmEmail?: string };
+    const userId = String(body.userId || "").trim();
+    if (!userId) {
+      return NextResponse.json({ error: "userId is required" }, { status: 400 });
+    }
+    if (userId === session.userId) {
+      return NextResponse.json({ error: "You cannot delete your own account" }, { status: 400 });
+    }
+
+    const existing = await getUserById(userId);
+    if (!existing) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+    // Typed confirmation is checked here too, so a stray request can't remove someone.
+    if (String(body.confirmEmail || "").trim().toLowerCase() !== existing.email.toLowerCase()) {
+      return NextResponse.json({ error: "Type the user's email exactly to confirm" }, { status: 400 });
+    }
+    if (existing.role === "admin") {
+      const all = await listAllUsersForAdmin();
+      const otherActiveAdmins = all.filter((u) => u.role === "admin" && u.active !== false && u.id !== userId);
+      if (otherActiveAdmins.length === 0) {
+        return NextResponse.json({ error: "You cannot delete the last active admin" }, { status: 400 });
+      }
+    }
+
+    const result = await deleteUserAccount(userId, { userId: session.userId, name: session.name });
+    const users = await listAllUsersForAdmin();
+    return NextResponse.json({ ok: true, deletedUserId: userId, unassignedCards: result.unassignedCards, users });
+  } catch (err) {
+    const status = (err as { status?: number })?.status;
+    if (status === 404 || status === 409) {
+      return NextResponse.json({ error: (err as Error).message }, { status });
+    }
+    console.error("Admin delete user error:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
