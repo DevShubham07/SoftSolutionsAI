@@ -876,3 +876,75 @@ export async function setUserBoardAccess(userId: string, nextBoardIds: string[])
     }
   );
 }
+
+/**
+ * Permanently deletes a user account (admin action). Removes them from every board's members,
+ * unassigns issues assigned to them, and deletes their API tokens and notifications.
+ * Comments and history keep the name they were written under. Returns how many issues were unassigned.
+ */
+export async function deleteUserAccount(
+  userId: string,
+  actor: { userId: string; name: string }
+): Promise<{ unassignedCards: number }> {
+  const { users, boards, apiTokens, notifications } = await getCollections();
+  const user = await users.findOne({ id: userId }, { projection: { _id: 0 } });
+  if (!user) {
+    const err = new Error("User not found") as Error & { status?: number };
+    err.status = 404;
+    throw err;
+  }
+
+  // Board docs that list them as a member or have an issue assigned to them (archived boards included).
+  const touched = await boards
+    .find(
+      { $or: [{ "members.userId": userId }, { "cards.assignee.userId": userId }] },
+      { projection: { _id: 0, boardId: 1 } }
+    )
+    .toArray();
+
+  const now = new Date().toISOString();
+  let unassignedCards = 0;
+  for (const { boardId } of touched) {
+    let unassignedHere = 0;
+    await updateBoardWithRetry(
+      boardId,
+      (board) => {
+        if (!board) return board as unknown as BoardData;
+        unassignedHere = 0;
+        const cards = board.cards.map((c) => {
+          if (c.assignee?.userId !== userId) return c;
+          unassignedHere++;
+          return {
+            ...c,
+            assignee: null,
+            updatedAt: now,
+            history: [
+              ...(c.history || []),
+              {
+                id: `hist_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+                actorId: actor.userId,
+                actorName: actor.name,
+                actorRole: "admin" as const,
+                action: "assigned",
+                details: `Unassigned ${user.name}: their account was deleted`,
+                timestamp: now,
+              },
+            ],
+          };
+        });
+        return {
+          ...board,
+          updatedAt: now,
+          cards,
+          members: (board.members || []).filter((m) => m.userId !== userId),
+        };
+      },
+      { allowArchived: true }
+    );
+    unassignedCards += unassignedHere;
+  }
+
+  await Promise.all([apiTokens.deleteMany({ userId }), notifications.deleteMany({ userId })]);
+  await users.deleteOne({ id: userId });
+  return { unassignedCards };
+}

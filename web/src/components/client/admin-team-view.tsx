@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Trash2,
   UserCheck,
   UserPlus,
   UsersRound,
@@ -70,6 +71,10 @@ export function AdminTeamView({
   const [selectedBoards, setSelectedBoards] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // Delete user: a typed-email confirmation shown inside the edit pane.
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   const boardNameMap = useMemo(() => {
     const m = new Map<string, string>();
@@ -109,6 +114,8 @@ export function AdminTeamView({
     if (u.boardId) existing.add(u.boardId);
     setSelectedBoards(Array.from(existing));
     setError("");
+    setConfirmingDelete(false);
+    setDeleteConfirmText("");
     setModalOpen(true);
   }
 
@@ -132,6 +139,31 @@ export function AdminTeamView({
     setSelectedBoards((prev) =>
       prev.includes(boardId) ? prev.filter((id) => id !== boardId) : [...prev, boardId]
     );
+  }
+
+  async function handleDelete() {
+    if (!editingUser || deleting) return;
+    setError("");
+    setDeleting(true);
+    try {
+      const res = await fetch("/api/admin/users", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ userId: editingUser.id, confirmEmail: deleteConfirmText.trim() }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setError(data.error || "Could not delete user.");
+        return;
+      }
+      await onUsersUpdated();
+      setModalOpen(false);
+    } catch {
+      setError("Network error while deleting user.");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -859,6 +891,79 @@ export function AdminTeamView({
                 <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                   {error}
                 </p>
+              )}
+
+              {editingUser && editingUser.id !== currentUserId && (
+                <div className="rounded-lg border border-rose-200 px-3 py-2.5 text-xs">
+                  {!confirmingDelete ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-[#09090B]">Delete user</p>
+                        <p className="text-[#71717A]">Removes the account for good. This can&apos;t be undone.</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmingDelete(true);
+                          setDeleteConfirmText("");
+                        }}
+                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 font-semibold text-rose-700 transition hover:bg-rose-50"
+                      >
+                        <Trash2 size={13} />
+                        Delete
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="font-semibold text-rose-700">Delete {editingUser.name}?</p>
+                      <p className="leading-snug text-[#52525B]">
+                        They are signed out and removed from every board. Issues assigned to them become unassigned.
+                        Their comments and history stay. To keep the account but block sign-in, turn off
+                        &ldquo;Account active&rdquo; instead.
+                      </p>
+                      <label className="block text-[#52525B]">
+                        Type <span className="font-mono font-semibold text-[#09090B]">{editingUser.email}</span> to
+                        confirm
+                        <input
+                          autoFocus
+                          value={deleteConfirmText}
+                          onChange={(e) => setDeleteConfirmText(e.target.value)}
+                          onKeyDown={(e) => {
+                            // Enter here shouldn't submit the edit form.
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (deleteConfirmText.trim().toLowerCase() === editingUser.email.toLowerCase()) {
+                                void handleDelete();
+                              }
+                            }
+                          }}
+                          className="mt-1 h-8 w-full rounded-lg border border-[#E4E4E7] bg-white px-2.5 text-xs text-[#09090B] outline-none focus:border-rose-400"
+                        />
+                      </label>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingDelete(false)}
+                          className="h-8 cursor-pointer rounded-lg border border-[#E4E4E7] bg-white px-3 font-medium text-[#52525B] hover:bg-[#FAFAFA]"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            deleting ||
+                            deleteConfirmText.trim().toLowerCase() !== editingUser.email.toLowerCase()
+                          }
+                          onClick={() => void handleDelete()}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-rose-600 px-3 font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <Trash2 size={13} />
+                          {deleting ? "Deleting…" : "Delete user"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
 
                 </div>

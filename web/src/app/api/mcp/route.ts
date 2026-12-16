@@ -165,7 +165,7 @@ async function authenticateBearer(request: Request): Promise<StoredUser | null> 
   if (!raw) return null;
   const tokenHash = crypto.createHash("sha256").update(raw).digest("hex");
   const user = await findUserByApiTokenHash(tokenHash);
-  return user && user.role === "admin" ? user : null;
+  return user && isStaff(user.role) ? user : null;
 }
 
 async function resolveTargetBoardId(user: StoredUser, requested?: unknown): Promise<string | null> {
@@ -553,7 +553,7 @@ async function buildDashboard(
         assignee: c.assignee?.name || null,
         dueDate: c.dueDate,
         updatedAt: c.updatedAt,
-        url: `${origin}/client/admin?boardId=${encodeURIComponent(b.boardId)}&cardId=${encodeURIComponent(c.id)}`,
+        url: `${origin}/client/${sessionLike.role === "admin" ? "admin" : "board"}?boardId=${encodeURIComponent(b.boardId)}&cardId=${encodeURIComponent(c.id)}`,
       };
       if (!done && c.dueDate && c.dueDate < today) {
         overdue.push(item);
