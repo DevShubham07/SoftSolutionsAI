@@ -1,4 +1,5 @@
 import { Hero } from "@/components/sections/hero";
+import { Results } from "@/components/sections/results";
 import { Proof } from "@/components/sections/proof";
 import { Process } from "@/components/sections/process";
 import { Services } from "@/components/sections/services";
@@ -11,11 +12,12 @@ import { Compare } from "@/components/sections/compare";
 import { Faq } from "@/components/sections/faq";
 import { Cta } from "@/components/sections/cta";
 
-// Section order follows docs/revamp/ssai-wireframes.html (H1–H12). Do not reorder without the lead.
+// Section order follows docs/revamp/homepage-v2-wireframes.html (H1–H13). Do not reorder without the lead.
 export default function Home() {
   return (
     <>
       <Hero />
+      <Results />
       <Proof />
       <Process />
       <Services />
