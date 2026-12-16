@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLenis } from "lenis/react";
 import { motion, useMotionValueEvent, useScroll, useTransform, type MotionValue } from "motion/react";
 import { Phone } from "@/components/ui/phone";
 import { cn } from "@/lib/utils";
@@ -34,9 +35,43 @@ EVENTS.forEach((e, i) => {
 
 const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
 
+const HEADER = 64;
+const SKIP_PILL =
+  "inline-flex items-center gap-2 rounded-full border border-hair px-3 py-1 font-mono text-[11px] tracking-[0.08em] whitespace-nowrap text-ink uppercase transition-colors duration-200 hover:bg-stone-2";
+
+/** Scroll progress (0..1) in the middle of an event's hold window: after the clock has rolled to its time, before the next roll. */
+const holdMid = (i: number) => (i / 6 + (i ? 0.06 : 0.03) + (i + 1) / 6) / 2;
+
 export function DayStage() {
   const ref = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotionSafe();
+  const lenis = useLenis();
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const on = () => setWide(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  const scrollTo = useCallback(
+    (y: number) => {
+      if (lenis) lenis.scrollTo(y, { immediate: reduce });
+      else window.scrollTo({ top: y, behavior: reduce ? "auto" : "smooth" });
+    },
+    [lenis, reduce],
+  );
+  /** Same geometry as useScroll's offset below: progress 0 at stage top under the header, 1 when the stage un-pins. */
+  const metrics = () => {
+    const r = ref.current!.getBoundingClientRect();
+    const top = r.top + window.scrollY - HEADER;
+    return { top, range: r.height - (window.innerHeight - HEADER), end: r.top + window.scrollY + r.height - HEADER };
+  };
+  const jumpToEvent = (i: number) => {
+    const { top, range } = metrics();
+    scrollTo(top + holdMid(i) * range);
+  };
+  const skip = () => scrollTo(metrics().end);
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start 64px", "end end"] });
   const [idx, setIdx] = useState(0);
   const minutes = useTransform(scrollYProgress, CLOCK_IN, CLOCK_OUT);
@@ -48,9 +83,15 @@ export function DayStage() {
   const time = reduce ? EVENTS[5].time : clock;
 
   return (
-    <div ref={ref} className="relative motion-safe:h-[360vh] motion-safe:lg:h-[480vh]">
+    <div ref={ref} className="relative motion-safe:h-[250vh] motion-safe:lg:h-[300vh]">
       <div className="top-16 motion-safe:sticky motion-safe:h-[calc(100svh-4rem)]">
-        <div className="shell flex h-full flex-col gap-4 py-5 lg:grid lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] lg:items-center lg:gap-14 lg:py-10">
+        <div className="shell relative flex h-full flex-col gap-4 py-5 lg:grid lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_auto] lg:items-center lg:gap-14 lg:py-10">
+          {/* Skip link: pinned scene only. Phones: beside the clock; desktop: top-right corner. */}
+          {!reduce && (
+            <button type="button" onClick={skip} className={cn(SKIP_PILL, "absolute right-5 top-[3.5rem] z-10 lg:top-5 lg:right-12")}>
+              Skip this scene <span aria-hidden>↓</span>
+            </button>
+          )}
           {/* Clock */}
           <div>
             <p className="t-eyebrow text-mute">Tuesday · a bakery-café in Pune</p>
@@ -79,7 +120,7 @@ export function DayStage() {
                     i === active ? "scale-y-100" : "scale-y-0",
                   )}
                 />
-                <p className="flex items-baseline gap-3">
+                <RowHead interactive={!reduce} tabbable={wide || i === active} onClick={() => jumpToEvent(i)}>
                   <span className={cn("font-mono text-[12px] transition-colors", i === active ? "text-ink" : "text-mute")}>{e.time}</span>
                   <span
                     className={cn(
@@ -89,7 +130,7 @@ export function DayStage() {
                   >
                     {e.title}
                   </span>
-                </p>
+                </RowHead>
                 <div className={cn("grid transition-[grid-template-rows] duration-500 ease-out-expo", i === active ? "grid-rows-[1fr]" : "grid-rows-[0fr]")}>
                   <div className="overflow-hidden">
                     <p className="pt-1.5 pl-[3.25rem] text-[15px] leading-snug text-graphite">{e.detail}</p>
@@ -106,14 +147,40 @@ export function DayStage() {
           </div>
 
           {/* Day rail (phones) */}
-          <ol className="flex gap-1.5 lg:hidden" aria-hidden>
-            {EVENTS.map((e, i) => (
-              <li key={e.time} className={cn("h-1 flex-1 rounded-full transition-colors", i < active ? "bg-accent" : i === active ? "bg-signal" : "bg-stone-2")} />
-            ))}
+          <ol className="flex gap-1.5 lg:hidden" aria-hidden={reduce || undefined}>
+            {EVENTS.map((e, i) => {
+              const bar = <span className={cn("block h-1 rounded-full transition-colors", i < active ? "bg-accent" : i === active ? "bg-signal" : "bg-stone-2")} />;
+              return (
+                <li key={e.time} className="flex-1" aria-current={i === active ? "step" : undefined}>
+                  {reduce ? (
+                    bar
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => jumpToEvent(i)}
+                      aria-label={`${e.time} ${e.title}`}
+                      className="block w-full cursor-pointer -my-5 py-5"
+                    >
+                      {bar}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
           </ol>
         </div>
       </div>
     </div>
+  );
+}
+
+/** Event row heading: a full-width button when the scene is pinned, a plain line otherwise. */
+function RowHead({ interactive, tabbable, onClick, children }: { interactive: boolean; tabbable: boolean; onClick: () => void; children: React.ReactNode }) {
+  if (!interactive) return <p className="flex items-baseline gap-3">{children}</p>;
+  return (
+    <button type="button" onClick={onClick} tabIndex={tabbable ? 0 : -1} className="flex w-full cursor-pointer items-baseline gap-3 text-left">
+      {children}
+    </button>
   );
 }
 
