@@ -221,7 +221,7 @@ function HeroTile({ className }: { className?: string }) {
       </div>
       <div className={cn(TEXT, "pointer-fine:focus-within:-translate-y-2")}>
         {!tried && (
-          <p className="mb-1.5 font-mono text-[11px] leading-4 tracking-[0.1em] text-accent-ink uppercase">
+          <p className="mb-3 font-mono text-[11px] leading-4 tracking-[0.1em] text-accent-ink uppercase">
             Try it: <span className="pointer-coarse:hidden">click</span>
             <span className="hidden pointer-coarse:inline">tap</span> “Send reminders”
           </p>
