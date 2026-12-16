@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { useLenis } from "lenis/react";
 import { AnimatePresence, motion, transform, useMotionValueEvent, useScroll } from "motion/react";
 import {
   BellRing,
@@ -63,9 +64,32 @@ const RECORD = {
   deploys: [0, 0, 18, 19, 21, 25, 28],
 };
 
+const HEADER = 64;
+const SKIP_PILL =
+  "inline-flex items-center gap-2 rounded-full border border-night-line px-3 py-1 font-mono text-[11px] tracking-[0.08em] whitespace-nowrap text-paper uppercase transition-colors duration-200 hover:bg-night-2";
+
 export function BuildStage() {
   const ref = useRef<HTMLDivElement>(null);
   const reduce = useReducedMotionSafe();
+  const lenis = useLenis();
+  const scrollTo = useCallback(
+    (y: number) => {
+      if (lenis) lenis.scrollTo(y, { immediate: reduce });
+      else window.scrollTo({ top: y, behavior: reduce ? "auto" : "smooth" });
+    },
+    [lenis, reduce],
+  );
+  /** Page-Y of the stage top (minus the header) and its scrollable range, matching useScroll's offset below. */
+  const metrics = () => {
+    const r = ref.current!.getBoundingClientRect();
+    const top = r.top + window.scrollY - HEADER;
+    return { top, range: r.height - (window.innerHeight - HEADER), end: r.top + window.scrollY + r.height - HEADER };
+  };
+  const jumpToWeek = (w: number) => {
+    const { top, range } = metrics();
+    scrollTo(top + (w / WEEKS) * range);
+  };
+  const skip = () => scrollTo(metrics().end);
   // 0 when the stage pins under the 64px header, 1 when it un-pins.
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start 64px", "end end"] });
   const [scrubbed, setScrubbed] = useState(0);
@@ -79,9 +103,17 @@ export function BuildStage() {
   const record = (k: "features" | "tests" | "deploys") => Math.round(transform(t, RECORD.weeks, RECORD[k]));
 
   return (
-    <div ref={ref} className="relative motion-safe:h-[250vh] motion-safe:md:h-[400vh]">
+    <div ref={ref} className="relative motion-safe:h-[190vh] motion-safe:md:h-[260vh]">
       <div className="top-16 overflow-hidden bg-night text-night-mute motion-safe:sticky motion-safe:h-[calc(100svh-4rem)]">
         <div className="shell flex h-full flex-col gap-4 py-5 md:gap-6 md:py-8">
+          {/* Skip link: pinned scene only. On phones it floats in the eyebrow row; from md it gets its own row. */}
+          {!reduce && (
+            <div className="relative z-10 flex justify-end max-md:-mb-4 max-md:h-0 md:-mb-2">
+              <button type="button" onClick={skip} className={cn(SKIP_PILL, "max-md:absolute max-md:top-[3.75rem] max-md:px-2.5 max-md:text-[10px] max-md:tracking-[0.04em]")}>
+                Skip this scene <span aria-hidden>↓</span>
+              </button>
+            </div>
+          )}
           <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_auto_auto] gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:grid-rows-[auto_minmax(0,1fr)_auto] md:gap-4 lg:grid-cols-[13rem_minmax(0,1fr)_15rem] lg:grid-rows-[minmax(0,1fr)_auto] lg:gap-x-8 xl:grid-cols-[15rem_minmax(0,1fr)_18rem] xl:gap-x-10">
             {/* Where we are */}
             <div className="md:col-start-1 md:row-start-1">
@@ -159,22 +191,37 @@ export function BuildStage() {
                 className="min-w-0 basis-0"
                 style={{ flexGrow: s.weeks }}
               >
-                <div className={cn("h-1 overflow-hidden rounded-full", i === stage ? "bg-signal/25" : "bg-night-line")}>
-                  <div
-                    className={cn("h-full origin-left rounded-full transition-transform duration-300", i < stage ? "bg-accent" : "bg-signal")}
+                <Rail
+                  interactive={!reduce}
+                  onClick={() => jumpToWeek(STARTS[i] + 0.05)}
+                >
+                <span className={cn("block h-1 overflow-hidden rounded-full", i === stage ? "bg-signal/25" : "bg-night-line")}>
+                  <span
+                    className={cn("block h-full origin-left rounded-full transition-transform duration-300", i < stage ? "bg-accent" : "bg-signal")}
                     style={{ transform: `scaleX(${i < stage ? 1 : i === stage ? Math.max(0.06, fill) : 0})` }}
                   />
-                </div>
-                <p className={cn("mt-2 hidden truncate font-mono text-[11px] tracking-[0.08em] uppercase md:block", i === stage && "text-paper")}>
+                </span>
+                <span className={cn("mt-2 hidden truncate font-mono text-[11px] tracking-[0.08em] uppercase md:block", i === stage && "text-paper")}>
                   {String(i + 1).padStart(2, "0")}
                   <span className={cn(i !== stage && "max-xl:sr-only")}> {s.name}</span>
-                </p>
+                </span>
                 <span className="sr-only md:hidden">{s.name}</span>
+                </Rail>
               </li>
             ))}
           </ol>
         </div>
       </div>
     </div>
+  );
+}
+
+/** Rail item body. A button when the scene is pinned (44px tall hit area on phones, visual bar unchanged). */
+function Rail({ interactive, onClick, children }: { interactive: boolean; onClick: () => void; children: React.ReactNode }) {
+  if (!interactive) return <>{children}</>;
+  return (
+    <button type="button" onClick={onClick} className="block w-full cursor-pointer text-left max-md:-my-5 max-md:py-5 md:rounded-sm">
+      {children}
+    </button>
   );
 }
