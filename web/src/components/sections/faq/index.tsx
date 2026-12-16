@@ -43,7 +43,7 @@ const FAQ: Item[] = [
   },
   {
     q: "How do I get started or request a quote for my project?",
-    lead: "There are no tedious contact forms, NDA delays, or multi-week discovery phases. Just send a direct WhatsApp message or email us at info.softsolutionsai@gmail.com with a short description of what you need built—or what problem is slowing your business down. An engineer replies the same day to talk through the architecture and send you a straightforward, written quote.",
+    lead: `There are no tedious contact forms, NDA delays, or multi-week discovery phases. Just send a direct WhatsApp message or email us at ${SITE.email} with a short description of what you need built—or what problem is slowing your business down. An engineer replies the same day to talk through the architecture and send you a straightforward, written quote.`,
   },
 ];
 
