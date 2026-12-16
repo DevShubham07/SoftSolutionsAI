@@ -1,6 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentType, type FocusEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ComponentType,
+  type FocusEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { motion, useInView } from "motion/react";
 import { Pill } from "@/components/ui/pill";
 import { cn, snapIndex } from "@/lib/utils";
@@ -8,8 +17,11 @@ import { BankMock, ErpMock, PosMock, ShopMock } from "../services/mocks/industry
 import { ChatMock } from "../services/mocks/ai";
 import type { MockProps } from "../services/mocks/kit";
 import { useReducedMotionSafe } from "@/lib/use-reduced-motion";
+import { matchDemo } from "@/lib/match-demo";
+import { whatsappLink } from "@/lib/whatsapp";
 
 /** Each request a visitor might type, the product UI that answers it, and the services tile that shows more. */
+// Order matters: lib/match-demo.ts returns indexes into this list.
 const DEMOS: { prompt: string; label: string; href: string; Mock: ComponentType<MockProps> }[] = [
   { prompt: "Fee tracker for my school", label: "School ERP", href: "#svc-school", Mock: ErpMock },
   { prompt: "Table booking for my restaurant", label: "Restaurant POS", href: "#svc-restaurant", Mock: PosMock },
@@ -20,6 +32,9 @@ const DEMOS: { prompt: string; label: string; href: string; Mock: ComponentType<
 
 const TYPE_MS = 42; // per character
 const HOLD_MS = 2600; // typed prompt stays up; ~4 s per prompt in total
+const MAX_CHARS = 120;
+const SEND_AT = 8; // this many characters with no keyword match turns the button into "Send this to an engineer"
+const STATIC_PLACEHOLDER = "e.g. Fee tracker for my school"; // reduced motion: no typewriter
 
 export function HeroDemo() {
   const reduce = useReducedMotionSafe();
@@ -32,7 +47,12 @@ export function HeroDemo() {
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const [swiped, setSwiped] = useState(false); // a visitor swiped the strip: they drive from here
-  const paused = hover || focus || swiped || !inView || reduce;
+  const inputRef = useRef<HTMLInputElement>(null);
+  const actionRef = useRef<HTMLAnchorElement>(null);
+  const [text, setText] = useState(""); // the visitor's request: lives only here and in the WhatsApp link
+  const [editing, setEditing] = useState(false); // the input has focus
+  const typing = editing || text !== "";
+  const paused = hover || focus || swiped || !inView || reduce || typing;
 
   // Typewriter + cycle.
   useEffect(() => {
@@ -86,6 +106,40 @@ export function HeroDemo() {
     }, 120);
   };
 
+  // Typing picks the demo; no match keeps the last active one.
+  const onType = (e: ChangeEvent<HTMLInputElement>) => {
+    const v = e.target.value;
+    setText(v);
+    const m = matchDemo(v);
+    if (m !== null && m !== iRef.current) select(m);
+  };
+
+  // Enter does what the button does.
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    actionRef.current?.click();
+  };
+
+  // A dot is a shortcut that fills the input while the visitor is in it (or has typed); otherwise it picks the demo.
+  const fillOnClick = useRef(false);
+  const onDotDown = (e: PointerEvent) => {
+    fillOnClick.current = document.activeElement === inputRef.current;
+    if (fillOnClick.current) e.preventDefault(); // keep the caret in the input
+  };
+  const onDot = (k: number) => {
+    const fill = fillOnClick.current || text !== "";
+    fillOnClick.current = false;
+    select(k);
+    if (!fill) return;
+    const v = DEMOS[k].prompt;
+    setText(v);
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    requestAnimationFrame(() => el.setSelectionRange(v.length, v.length));
+  };
+
   const onPointer = (on: boolean) => (e: PointerEvent) => {
     if (e.pointerType === "mouse") setHover(on);
   };
@@ -95,47 +149,101 @@ export function HeroDemo() {
   };
 
   const d = DEMOS[i];
-  const shown = reduce ? d.prompt : d.prompt.slice(0, n);
+  const match = text ? matchDemo(text) : null;
+  const send = match === null && text.trim().length >= SEND_AT; // no-match state
+  // Screen readers hear when the button changes meaning.
+  const status = send
+    ? "No matching demo. The button sends your request to an engineer on WhatsApp."
+    : match !== null
+      ? `Showing the ${d.label} demo.`
+      : "";
 
   return (
     <div ref={rootRef} onPointerEnter={onPointer(true)} onPointerLeave={onPointer(false)} onFocus={onFocus} onBlur={onBlur}>
-      {/* Hero prompt card */}
-      <div className="relative z-10 mx-auto mt-9 max-w-[560px] rounded-[20px] border border-hair bg-paper p-5 text-left shadow-ring md:mt-12">
-        <p className="t-eyebrow text-mute">What do you need built?</p>
-        <p className="mt-3 min-h-[3.25rem] text-lg leading-[1.45] text-ink sm:min-h-[1.45em]">
-          <span className="sr-only">{d.prompt}</span>
-          <span aria-hidden>
-            {shown}
-            <Caret still={reduce} />
+      {/* Hero prompt card: a real input; the typewriter is its placeholder while idle */}
+      <div
+        className={cn(
+          "relative z-10 mx-auto mt-9 max-w-[560px] rounded-[20px] border border-hair bg-paper p-5 text-left shadow-ring md:mt-12",
+          "outline-2 outline-offset-3 transition-[outline-color] duration-200",
+          editing ? "outline-accent" : "outline-transparent",
+        )}
+      >
+        <label htmlFor="hero-request" className="t-eyebrow block text-mute">
+          What do you need built?
+        </label>
+        <div className="relative mt-3 h-[3.25rem] text-base leading-[1.45] sm:h-[1.45em] sm:text-lg">
+          <input
+            ref={inputRef}
+            id="hero-request"
+            type="text"
+            value={text}
+            onChange={onType}
+            onKeyDown={onKey}
+            onFocus={() => setEditing(true)}
+            onBlur={() => setEditing(false)}
+            maxLength={MAX_CHARS}
+            autoComplete="off"
+            enterKeyHint="go"
+            aria-describedby="hero-example"
+            // Phone: the box keeps today's two-line height; bottom padding puts the one line of text at the top.
+            className="absolute inset-0 h-full w-full bg-transparent text-base leading-[1.45] text-ink caret-accent outline-none max-sm:pb-[calc(3.25rem-1.45em)] sm:text-lg"
+          />
+          {!typing && (
+            <span aria-hidden className="pointer-events-none absolute inset-0 line-clamp-2 text-mute sm:line-clamp-1">
+              {reduce ? (
+                STATIC_PLACEHOLDER
+              ) : (
+                <>
+                  {d.prompt.slice(0, n)}
+                  <Caret />
+                </>
+              )}
+            </span>
+          )}
+          <span id="hero-example" className="sr-only">
+            For example: {reduce ? DEMOS[0].prompt : d.prompt}
           </span>
+        </div>
+        <p className="sr-only" aria-live="polite">
+          {status}
         </p>
         <div className="mt-4 flex items-center justify-between gap-2 border-t border-hair pt-4">
           {/* Jumps to the scroll-driven build scene; no play glyph, since nothing plays by itself. */}
           <Pill href="#build" variant="ghost" size="sm" className="px-3.5 max-sm:hidden">
             Watch it get built <span aria-hidden>↓</span>
           </Pill>
-          <div role="group" aria-label="Example requests" className="-ml-2 flex sm:ml-0">
-            {DEMOS.map((x, k) => (
-              <button
-                key={x.label}
-                type="button"
-                onClick={() => select(k)}
-                aria-label={x.prompt}
-                aria-pressed={k === i}
-                className="group grid h-11 w-9 place-items-center rounded-full"
-              >
-                <span
-                  className={cn(
-                    "h-1.5 rounded-full transition-[width,background-color] duration-500 ease-out-expo",
-                    k === i ? "w-4 bg-ink" : "w-1.5 bg-ink/15 group-hover:bg-mute",
-                  )}
-                />
-              </button>
-            ))}
-          </div>
-          <Pill href={d.href} arrow size="sm" aria-label={`Show me: ${d.label}`}>
-            Show me
-          </Pill>
+          {/* No match: the dots give way to the longer button (both cannot fit on one row). */}
+          {!send && (
+            <div role="group" aria-label="Example requests" className="-ml-2 flex sm:ml-0">
+              {DEMOS.map((x, k) => (
+                <button
+                  key={x.label}
+                  type="button"
+                  onPointerDown={onDotDown}
+                  onClick={() => onDot(k)}
+                  aria-label={x.prompt}
+                  aria-pressed={k === i}
+                  className="group grid h-11 w-9 place-items-center rounded-full"
+                >
+                  <span
+                    className={cn(
+                      "h-1.5 rounded-full transition-[width,background-color] duration-500 ease-out-expo",
+                      k === i ? "w-4 bg-ink" : "w-1.5 bg-ink/15 group-hover:bg-mute",
+                    )}
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+          {send ? (
+            <Pill ref={actionRef} href={whatsappLink(text)} arrow size="sm" className="ml-auto">
+              Send this to an engineer
+            </Pill>
+          ) : (
+            <Pill ref={actionRef} href={d.href} arrow size="sm" aria-label={`Show me: ${d.label}`}>
+              Show me
+            </Pill>
+          )}
         </div>
       </div>
 
@@ -183,12 +291,10 @@ export function HeroDemo() {
   );
 }
 
-function Caret({ still }: { still: boolean }) {
-  const cls = "ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[3px] bg-ink";
-  if (still) return <span className={cls} />;
+function Caret() {
   return (
     <motion.span
-      className={cls}
+      className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[3px] bg-mute"
       animate={{ opacity: [1, 1, 0, 0] }}
       transition={{ duration: 1.05, times: [0, 0.5, 0.5, 1], repeat: Infinity, ease: "linear" }}
     />

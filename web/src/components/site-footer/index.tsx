@@ -1,6 +1,9 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
+import { motion, useScroll, useTransform } from "motion/react";
+import { useReducedMotionSafe } from "@/lib/use-reduced-motion";
 import { usePathname } from "next/navigation";
 import { SITE } from "@/lib/site";
 
@@ -98,12 +101,51 @@ export function SiteFooter() {
 
       {/* A photo from the Solène build (marble + eucalyptus) clipped into the letters, washed 80% with Stone 2 so it
           reads as texture. Not a UI screenshot: its text and buttons turn into noise inside the glyphs. */}
-      <p
-        aria-hidden
-        className="mt-6 bg-[linear-gradient(rgb(235_234_229/0.8),rgb(235_234_229/0.8)),url(/samples/sites/assets/swatch.jpg)] bg-cover bg-clip-text bg-[position:50%_8%] pt-[0.04em] text-center text-[13.6vw] leading-[0.8] font-medium tracking-[-0.055em] whitespace-nowrap text-transparent select-none md:mt-10 min-[1376px]:text-[187px]"
-      >
-        SoftSolutionsAI
-      </p>
+      <Wordmark />
     </footer>
+  );
+}
+
+/**
+ * Rises into place while the footer is uncovered, and the photo inside the letters slides (parallax texture).
+ * The footer is sticky under <main>, so its own box never moves on screen: progress comes from page scroll over
+ * the last footer-height of the page, which is exactly the reveal (and, on phones, the footer scrolling in).
+ */
+function Wordmark() {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const reduce = useReducedMotionSafe();
+  const { scrollY } = useScroll();
+  const range = useRef<[number, number]>([0, 1]);
+  useEffect(() => {
+    const measure = () => {
+      const footer = ref.current?.closest("footer");
+      if (!footer) return;
+      const end = document.documentElement.scrollHeight - window.innerHeight;
+      range.current = [Math.max(0, end - footer.offsetHeight), Math.max(1, end)];
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(document.documentElement);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  const p = useTransform(scrollY, (v) => {
+    const [a, b] = range.current;
+    return Math.min(1, Math.max(0, (v - a) / (b - a)));
+  });
+  const y = useTransform(p, [0, 1], [48, 0]);
+  const bgY = useTransform(p, [0, 1], ["50% 40%", "50% 8%"]);
+  return (
+    <motion.p
+      ref={ref}
+      aria-hidden
+      style={reduce ? { y: 0, backgroundPosition: "50% 8%" } : { y, backgroundPosition: bgY }}
+      className="mt-6 bg-[linear-gradient(rgb(235_234_229/0.8),rgb(235_234_229/0.8)),url(/samples/sites/assets/swatch.jpg)] bg-cover bg-clip-text bg-[position:50%_8%] pt-[0.04em] text-center text-[13.6vw] leading-[0.8] font-medium tracking-[-0.055em] whitespace-nowrap text-transparent select-none md:mt-10 min-[1376px]:text-[187px]"
+      >
+      SoftSolutionsAI
+    </motion.p>
   );
 }

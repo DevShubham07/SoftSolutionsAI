@@ -26,7 +26,7 @@ export function Pill({ variant = "ink", arrow, size = "md", className, children,
       {...props}
       {...(newTab ? { target: "_blank", rel: "noopener" } : {})}
       className={cn(
-        "inline-flex items-center gap-2 rounded-full font-medium whitespace-nowrap transition-colors duration-200",
+        "inline-flex items-center gap-2 rounded-full font-medium whitespace-nowrap transition-[color,background-color,border-color,transform] duration-160 ease-out active:scale-[0.98]",
         size === "md" ? "px-5 py-3 text-[15px]" : "min-h-11 px-[18px] py-2.5 text-sm", // 44px tap target
         variants[variant],
         className,

@@ -35,7 +35,7 @@ export function Cta({
             Or email{" "}
             <a
               href={`mailto:${SITE.email}`}
-              className="break-all text-paper underline decoration-night-line underline-offset-4 hover:decoration-paper"
+              className="inline-block whitespace-nowrap text-paper underline decoration-night-line underline-offset-4 hover:decoration-paper"
             >
               {SITE.email}
             </a>

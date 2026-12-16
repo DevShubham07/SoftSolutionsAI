@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SoftSolutionsAI Homepage v2 Wireframes</title>
+<meta name="claude:search" content="Wireframe board for the second version of the SoftSolutionsAI homepage. Each changed section shows a desktop frame, a phone frame and build notes, with interaction states and exact copy. A design review sheet and build spec for the implementing agents.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&family=Space+Mono&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#121117);--ink:light-dark(#0f0e17,#ecebf2);--mute:light-dark(#6b6878,#9a97a8);--line:light-dark(#e4e2dc,#2c2a35);--g0:light-dark(#fff,#1a1922);--g1:light-dark(#f4f3f0,#23212c);--g2:light-dark(#dddbd5,#3a3846);--g3:light-dark(#8d8a99,#77748a);--acc:#7c6cff;--acc-ink:light-dark(#5b4bdb,#a99eff);--wash:light-dark(#efecff,#2a2440);--sig:#ef9f27;--night:#14122b;--ok:light-dark(#0f9d58,#4fd093);--bad:light-dark(#d32f2f,#ff8a80)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Space Grotesk",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1320px;margin:0 auto;padding:clamp(20px,4vw,56px) max(5vw,16px)}
+.mono{font-family:"Space Mono",ui-monospace,monospace;font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+h1{font-size:clamp(30px,5vw,50px);line-height:1.05;letter-spacing:-.02em;font-weight:600;margin:0 0 10px}
+h2{font-size:20px;font-weight:600;margin:0;letter-spacing:-.01em}
+p{margin:0}.mu{color:var(--mute)}.s{font-size:13px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.order{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:22px 0 8px}
+.order div{background:var(--bg);padding:10px 12px;font-size:14px}
+.order span{display:block;font-size:12px;color:var(--mute)}
+.chg{color:var(--acc-ink)}.new b::after{content:" · new";color:var(--acc-ink);font-weight:400}
+</style>
+<p class="mono mu">Build spec · v2 · 17 Dec 2026</p>
+<h1>Homepage v2 wireframes</h1>
+<p class="mu" style="max-width:70ch">Same look, same tokens (docs/DESIGN.md). What changes is that the page stops playing by itself and starts answering the visitor. Purple marks what is new or changed. Grey is unchanged.</p>
+<div class="order">
+  <div><span>H1</span><b class="chg">Hero · real input</b></div>
+  <div class="new"><span>H2</span><b class="chg">Client results</b></div>
+  <div><span>H3</span><b>Proof numbers</b></div>
+  <div><span>H4</span><b>Process</b></div>
+  <div><span>H5</span><b class="chg">Services · clickable ERP</b></div>
+  <div><span>H6</span><b class="chg">Build scene · shorter</b></div>
+  <div><span>H7</span><b class="chg">AI day · shorter</b></div>
+  <div><span>H8</span><b>Quote</b></div>
+  <div><span>H9</span><b class="chg">Tools hub · hover</b></div>
+  <div><span>H10</span><b>Ownership</b></div>
+  <div><span>H11</span><b>Compare</b></div>
+  <div><span>H12</span><b>FAQ</b></div>
+  <div><span>H13</span><b class="chg">CTA · new email</b></div>
+</div>
+
+<style>
+.sec{display:grid;grid-template-columns:minmax(0,1fr) 190px 320px;gap:22px;padding:30px 0;border-top:1px solid var(--line);align-items:start}
+.sec>header{grid-column:1/-1;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+.pin{background:var(--acc);color:#fff;border-radius:99px;padding:2px 10px;font:13px "Space Mono",monospace;white-space:nowrap}
+.sec>header em{font-style:normal;color:var(--mute);font-size:14px}
+.cap{font-size:12px;color:var(--mute);margin-bottom:6px}
+.fr{border:1px solid var(--g2);border-radius:12px;background:var(--g0);padding:14px;font-size:13px;overflow:hidden}
+.ph{border:6px solid var(--g2);border-radius:26px;background:var(--g0);padding:14px 10px;font-size:12.5px;overflow:hidden}
+.notes dl{margin:0;display:grid;gap:12px}.notes dt{font-size:12px;color:var(--mute)}.notes dd{margin:0;font-size:14px;line-height:1.5}
+.b{display:block;height:7px;border-radius:4px;background:var(--g2);margin:6px 0}
+.t{font-weight:600;letter-spacing:-.02em;line-height:1.1}
+.c{text-align:center}.c .b{margin-inline:auto}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sb{justify-content:space-between}
+.grid{display:grid;gap:8px}
+.box{border:1px solid var(--g2);border-radius:10px;background:var(--g1);padding:8px}
+.card{border:1px solid var(--g2);border-radius:12px;background:var(--g0);padding:10px}
+.pill{display:inline-block;border:1px solid var(--g2);border-radius:99px;padding:3px 10px;font-size:12px;white-space:nowrap;background:var(--g0)}
+.pill.dk{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.hl{outline:2px solid var(--acc);outline-offset:2px}
+.tag{font-size:11px;border-radius:99px;padding:1px 7px;white-space:nowrap}
+.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}.bad{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}.ac{background:var(--wash);color:var(--acc-ink)}
+.states{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}
+.states .card p:first-child{margin-bottom:6px}
+.night{background:var(--night);color:#ecebf2;border-color:var(--night)}.night .b{background:#3a3760}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--mute);font-weight:400}
+@media (max-width:1000px){.sec{grid-template-columns:minmax(0,1fr) 190px}.notes{grid-column:1/-1}}
+@media (max-width:620px){.sec{grid-template-columns:1fr}}
+</style>
+
+<!-- H1 -->
+<section class="sec">
+  <header><span class="pin">H1</span><h2>Hero: the prompt card becomes a real input</h2><em>hero/hero-demo.tsx · Agent 1</em></header>
+  <div>
+    <p class="cap">Desktop 1440</p>
+    <div class="fr">
+      <div class="c"><p class="t" style="font-size:22px">Custom software &amp; AI automation,<br><span class="mu">built by engineers in India.</span></p><i class="b" style="width:46%"></i><i class="b" style="width:34%"></i></div>
+      <div class="card hl" style="max-width:380px;margin:14px auto">
+        <p class="mono mu">What do you need built?</p>
+        <p style="font-size:16px;margin:6px 0 10px;border-bottom:1px solid var(--line);padding-bottom:8px">Fee tracker for my school<span style="color:var(--acc)">|</span></p>
+        <div class="row sb"><span class="pill">Watch it get built ↓</span><span class="mu">● ○ ○ ○ ○</span><span class="pill dk">Show me →</span></div>
+      </div>
+      <div class="grid" style="grid-template-columns:repeat(5,1fr);align-items:end">
+        <div class="box hl" style="height:86px"><span class="mono">School ERP</span></div><div class="box" style="height:68px"><span class="mono">POS</span></div><div class="box" style="height:68px"><span class="mono">Store</span></div><div class="box" style="height:68px"><span class="mono">Banking</span></div><div class="box" style="height:68px"><span class="mono">AI</span></div>
+      </div>
+    </div>
+    <p class="cap" style="margin-top:14px">The four states of the card</p>
+    <div class="states">
+      <div class="card"><p class="mono mu">1 · Idle</p><p class="s">Typewriter cycles the five prompts <b>as placeholder text</b> (Mute colour). Dots and strip behave exactly as today.</p></div>
+      <div class="card"><p class="mono mu">2 · Focused</p><p class="s">Click or tab in: cycling stops, placeholder clears, real caret. Accent focus ring on the card. Dots stay as shortcuts and fill the input when clicked.</p></div>
+      <div class="card"><p class="mono mu">3 · Match</p><p class="s">Typed text matches a keyword: that strip card becomes active (taller, accent outline). Button reads <b>Show me →</b> and jumps to the matching service tile.</p></div>
+      <div class="card"><p class="mono mu">4 · No match</p><p class="s">8+ characters and no keyword: strip stays on the last active card. Button reads <b>Send this to an engineer →</b> and opens WhatsApp with their text.</p></div>
+    </div>
+  </div>
+  <div><p class="cap">Phone 390</p>
+    <div class="ph"><p class="t" style="font-size:17px">Custom software &amp; AI automation, <span class="mu">built by engineers in India.</span></p><i class="b"></i><i class="b" style="width:70%"></i>
+      <div class="card hl" style="margin:10px 0"><p class="mono mu" style="font-size:10px">What do you need built?</p><p style="margin:4px 0 8px">Table booking…</p><div class="row sb"><span class="mu">○ ● ○ ○ ○</span><span class="pill dk">Show me →</span></div></div>
+      <div class="row" style="flex-wrap:nowrap"><div class="box hl" style="flex:0 0 78%;height:120px"><span class="mono">Restaurant POS</span></div><div class="box" style="flex:0 0 30%;height:120px"></div></div>
+      <p class="mono mu" style="margin-top:6px">2 / 5</p></div>
+  </div>
+  <aside class="notes"><dl>
+    <div><dt>Keyword matching (lib/match-demo.ts, pure function, lower-cased)</dt><dd>
+      <table><tr><th>Demo</th><th>Any of</th></tr>
+      <tr><td>School ERP</td><td>school, fee, student, attendance, report card, erp</td></tr>
+      <tr><td>Restaurant POS</td><td>restaurant, table, cafe, kitchen, pos, booking, menu</td></tr>
+      <tr><td>E-commerce</td><td>store, shop, ecommerce, upi, cart, checkout, sell online</td></tr>
+      <tr><td>Core banking</td><td>bank, loan, lending, fraud, transaction, nbfc, reconcil</td></tr>
+      <tr><td>AI layer</td><td>whatsapp, chatbot, ai, assistant, support, reply, automate</td></tr></table></dd></div>
+    <div><dt>WhatsApp message (no match)</dt><dd>“Hi, I need this built: <i>{their text}</i>”, sent to the existing number. Built in lib/whatsapp.ts.</dd></div>
+    <div><dt>Rules</dt><dd>A real &lt;input&gt;, max 120 characters, 16px font on phones (stops iOS zoom). Enter does what the button does. The text is never stored or sent anywhere; it only goes into the WhatsApp link when they tap. Reduced motion: no typewriter, static placeholder “e.g. Fee tracker for my school”.</dd></div>
+    <div><dt>Do not change</dt><dd>Headline, sub-copy, card size, strip layout, the swipe behaviour on phones.</dd></div>
+  </dl></aside>
+</section>
+
+<!-- H2 -->
+<section class="sec">
+  <header><span class="pin">H2</span><h2>Client results (new)</h2><em>new sections/results/ · Agent 4</em></header>
+  <div><p class="cap">Desktop 1440 · three Stone tiles, 24px radius, one row</p>
+    <div class="fr">
+      <p class="mono mu">Results · reported by clients</p>
+      <div class="grid" style="grid-template-columns:repeat(3,1fr);margin-top:8px">
+        <div class="box"><div class="card" style="height:70px;display:grid;place-items:center"><span class="s mu">uptownie.jpg</span></div><p class="t" style="font-size:26px;margin-top:8px">+52%</p><p class="s">Monthly sales after the new storefront went live.</p><p class="mono mu" style="margin-top:6px;font-size:10px">Uptownie · D2C fashion</p><p class="s" style="color:var(--acc-ink)">See the work →</p></div>
+        <div class="box"><div class="card" style="height:70px;display:grid;place-items:center"><span class="s mu">dhanboost.jpg</span></div><p class="t" style="font-size:26px;margin-top:8px">₹1.25 Cr</p><p class="s">Loans disbursed through the lending platform we built end to end.</p><p class="mono mu" style="margin-top:6px;font-size:10px">DhanBoost · Digital lending</p><p class="s" style="color:var(--acc-ink)">See the work →</p></div>
+        <div class="box"><div class="card" style="height:70px;display:grid;place-items:center"><span class="s mu">text tile (no screenshot yet)</span></div><p class="t" style="font-size:26px;margin-top:8px">+65%</p><p class="s">More orders after we shortened the path from browsing to checkout.</p><p class="mono mu" style="margin-top:6px;font-size:10px">Swashaa · D2C</p><p class="s" style="color:var(--acc-ink)">See the work →</p></div>
+      </div>
+      <p class="s mu" style="margin-top:8px">Figures shared by each client, as of December 2026.</p>
+    </div>
+  </div>
+  <div><p class="cap">Phone 390 · peek carousel</p>
+    <div class="ph"><p class="mono mu" style="font-size:10px">Results</p><div class="row" style="flex-wrap:nowrap;margin-top:6px"><div class="box" style="flex:0 0 80%"><div class="card" style="height:60px"></div><p class="t" style="font-size:22px;margin-top:6px">+52%</p><p>Monthly sales after the new storefront went live.</p><p class="mono mu" style="font-size:9px;margin-top:4px">Uptownie</p></div><div class="box" style="flex:0 0 30%;height:150px"></div></div><p class="mono mu" style="margin-top:6px">1 / 3</p></div>
+  </div>
+  <aside class="notes"><dl>
+    <div><dt>Exact copy (use verbatim)</dt><dd>
+      <b>Uptownie</b> · +52% · Monthly sales after the new storefront went live.<br>
+      <b>DhanBoost</b> · ₹1.25 Cr · Loans disbursed through the lending platform we built end to end.<br>
+      <b>Swashaa</b> · +65% · More orders after we shortened the path from browsing to checkout.</dd></div>
+    <div><dt>Why results, not quote marks</dt><dd>These are the clients’ numbers in our words. Do not add quotation marks or a person’s name until that client approves an exact sentence.</dd></div>
+    <div><dt>Behaviour</dt><dd>Number counts up once on entering view (reuse proof/count-up.tsx). Each tile links to /samples#{slug}. Screenshot from STOPS[].poster; Swashaa uses the existing typographic stand-in. Section has no H2, only the eyebrow, so it reads as part of the hero.</dd></div>
+    <div><dt>Optional (only if time)</dt><dd>Shared-element morph of the screenshot into /samples using React &lt;ViewTransition&gt;. Skip if it needs changes inside voyage/.</dd></div>
+  </dl></aside>
+</section>
+
+<!-- H5 -->
+<section class="sec">
+  <header><span class="pin">H5</span><h2>Services: the School ERP tile you can click</h2><em>services/grid.tsx, mocks/industry.tsx · Agent 2</em></header>
+  <div><p class="cap">Desktop · big tile only. The other seven tiles are unchanged.</p>
+    <div class="fr">
+      <div class="box">
+        <div class="card">
+          <div class="row sb"><span class="mono" style="font-size:10px">Demo school · Fees</span><span class="pill dk hl">Send reminders</span></div>
+          <div class="grid" style="grid-template-columns:repeat(3,1fr);margin:8px 0"><div class="card"><span class="s mu">Collected</span><br><b>₹38,49,800</b></div><div class="card"><span class="s mu">Pending</span><br><b>₹2,26,200</b></div><div class="card"><span class="s mu">Defaulters</span><br><b style="color:var(--bad)">3 students</b></div></div>
+          <table><tr><td>Aarav Sharma</td><td>₹12,400</td><td><span class="tag ok">PAID</span></td></tr><tr><td>Diya Patel</td><td>₹9,800</td><td><span class="tag ok">PAID</span></td></tr><tr class="hl"><td>Kabir Singh</td><td>₹14,200</td><td><span class="tag bad">OVERDUE</span></td></tr></table>
+        </div>
+        <p class="mono" style="color:var(--acc-ink);margin:8px 0 2px;font-size:10px">Try it: click “Send reminders”</p>
+        <p class="mono mu" style="font-size:10px">School ERP · E-School 365</p><p class="t">Fees, attendance and report cards in one place.</p><p class="s" style="color:var(--acc-ink)">See the demo ↗</p>
+      </div>
+    </div>
+    <p class="cap" style="margin-top:14px">What one click does</p>
+    <div class="states">
+      <div class="card"><p class="mono mu">0 ms</p><p class="s">Button text becomes “Sending…”, disabled.</p></div>
+      <div class="card"><p class="mono mu">600 ms</p><p class="s">Overdue rows get a small <span class="tag ac">WhatsApp sent ✓</span> chip.</p></div>
+      <div class="card"><p class="mono mu">2.0 s</p><p class="s">Kabir Singh flips to <span class="tag ok">PAID · UPI</span>. Collected counts up by ₹14,200. Defaulters 3 → 2. Bar moves.</p></div>
+      <div class="card"><p class="mono mu">After</p><p class="s">Button reads “Reminders sent ✓”. A small “Reset” text link puts it back.</p></div>
+    </div>
+  </div>
+  <div><p class="cap">Phone 390</p>
+    <div class="ph"><div class="box"><div class="card"><div class="row sb"><span class="mono" style="font-size:9px">Fees</span><span class="pill dk hl" style="font-size:11px">Send reminders</span></div><i class="b"></i><i class="b"></i><i class="b" style="width:60%"></i></div><p class="mono" style="color:var(--acc-ink);font-size:9px;margin-top:6px">Try it: tap “Send reminders”</p><p class="t" style="margin-top:4px">Fees, attendance and report cards in one place.</p><p style="color:var(--acc-ink)">See the demo ↗</p></div></div>
+  </div>
+  <aside class="notes"><dl>
+    <div><dt>Structure change (important)</dt><dd>Today the whole tile is one &lt;a&gt;. A button cannot sit inside a link. For this tile only: the tile becomes a &lt;div&gt;; the mock area is interactive; the text block below is the link. The seven other tiles stay as full-tile links.</dd></div>
+    <div><dt>How</dt><dd>Add an <code>interactive</code> prop to ErpMock. Only the services hero tile passes it. The hero strip (H1) keeps the current self-playing version. The mock’s own auto-story stops as soon as the visitor clicks.</dd></div>
+    <div><dt>Rules</dt><dd>Button is a real &lt;button&gt;, keyboard reachable, 44px tap height on phones. The bottom fade mask must not cover the button. Reduced motion: the states change instantly, no count-up. All data stays the existing sample data.</dd></div>
+    <div><dt>Also</dt><dd>“See the demo” link is always visible on every tile (today it appears only on hover with a mouse). Keep the 8px text lift on hover.</dd></div>
+  </dl></aside>
+</section>
+
+<!-- H6 H7 -->
+<section class="sec">
+  <header><span class="pin">H6 · H7</span><h2>Build scene and AI day: same content, less scrolling</h2><em>build-scene/stage.tsx, ai-day/stage.tsx · Agent 3</em></header>
+  <div><p class="cap">Desktop · build scene (pinned)</p>
+    <div class="fr night">
+      <div class="row sb"><span class="mono">Week 04 / 08 · Stage 3 of 6 · Build</span><span class="pill" style="background:transparent;color:#ecebf2;border-color:#3a3760">Skip this scene ↓</span></div>
+      <div class="grid" style="grid-template-columns:1fr 2.4fr 1.2fr;margin:10px 0"><div><i class="b"></i><i class="b" style="width:60%"></i></div><div class="card" style="height:90px;background:#fff;border:0"></div><div><i class="b"></i><i class="b"></i><i class="b"></i></div></div>
+      <div class="grid hl" style="grid-template-columns:1fr 1fr 3fr 1fr 1fr 1fr;border-radius:6px;padding:4px"><span class="mono" style="font-size:9px;border-top:3px solid var(--acc)">01 Understand</span><span class="mono" style="font-size:9px;border-top:3px solid var(--acc)">02 Design</span><span class="mono" style="font-size:9px;border-top:3px solid var(--sig)">03 Build</span><span class="mono" style="font-size:9px;border-top:3px solid #3a3760">04 Ship</span><span class="mono" style="font-size:9px;border-top:3px solid #3a3760">05 Support</span><span class="mono" style="font-size:9px;border-top:3px solid #3a3760">06 Evolve</span></div>
+      <p class="s" style="color:#a99eff;margin-top:6px">↑ Each stage is now a button. Click = smooth scroll to the start of that stage.</p>
+    </div>
+    <p class="cap" style="margin-top:14px">Desktop · AI day (pinned)</p>
+    <div class="fr"><div class="grid" style="grid-template-columns:1fr 1.6fr .7fr;align-items:center"><p class="t" style="font:34px 'Space Mono',monospace">14:40</p><div class="hl" style="border-radius:6px;padding:4px"><p class="s mu">09:02 Inbox triaged</p><p class="s mu">10:30 Receptionist books a table</p><p class="s" style="border-left:3px solid var(--sig);padding-left:6px"><b>14:40 Gift picker suggests a hamper</b></p><p class="s mu">18:00 Daily report on WhatsApp</p></div><div class="box" style="height:110px;border-radius:18px"></div></div><p class="s" style="color:var(--acc-ink);margin-top:6px">↑ Each row is now a button. Click = jump to that time.</p></div>
+  </div>
+  <div><p class="cap">Phone 390</p><div class="ph night"><p class="mono" style="font-size:10px">Week 04 / 08</p><div class="card" style="height:120px;background:#fff;border:0;margin:8px 0"></div><i class="b"></i><div class="row hl" style="gap:3px;flex-wrap:nowrap;margin-top:8px;border-radius:4px;padding:6px 2px"><i class="b" style="flex:1;background:var(--acc)"></i><i class="b" style="flex:1;background:var(--acc)"></i><i class="b" style="flex:3;background:var(--sig)"></i><i class="b" style="flex:1"></i><i class="b" style="flex:1"></i><i class="b" style="flex:1"></i></div><p style="color:#a99eff">Rail segments tappable, 44px tall hit area.</p></div></div>
+  <aside class="notes"><dl>
+    <div><dt>Scroll length</dt><dd><table><tr><th></th><th>Now</th><th>v2</th></tr><tr><td>Build · desktop</td><td>400vh</td><td>260vh</td></tr><tr><td>Build · phone</td><td>250vh</td><td>190vh</td></tr><tr><td>AI day · desktop</td><td>480vh</td><td>300vh</td></tr><tr><td>AI day · phone</td><td>360vh</td><td>250vh</td></tr></table>Page drops from about 19 screens to about 15.</dd></div>
+    <div><dt>Content</dt><dd>All 8 weeks, all 14 log entries and all 6 AI jobs stay. Nothing is deleted. Check every log entry still gets at least ~12vh of scroll so none is skipped at normal speed.</dd></div>
+    <div><dt>Jump behaviour</dt><dd>Compute the target scrollY from the stage’s start (STARTS[i] / 8 of the pinned range; EVENTS index / 6 for the AI day) and scroll with Lenis if present, else window.scrollTo. Current item keeps aria-current.</dd></div>
+    <div><dt>Skip link</dt><dd>“Skip this scene ↓” top-right of each pinned stage, jumps to the next section. Ghost-night pill on the dark band, ghost pill on the light one.</dd></div>
+    <div><dt>Reduced motion</dt><dd>Unchanged: scenes are already unpinned and show the final state.</dd></div>
+  </dl></aside>
+</section>
+
+<!-- H9 + polish -->
+<section class="sec">
+  <header><span class="pin">H9 + all</span><h2>Tools hub hover, button press</h2><em>tools-hub/hub.tsx, ui/pill.tsx · Agent 5</em></header>
+  <div><p class="cap">Desktop · hover “Tally”</p>
+    <div class="fr"><div class="box"><div class="grid" style="grid-template-columns:1fr auto 1fr;align-items:center;gap:18px">
+      <div class="grid"><span class="pill" style="opacity:.45">WhatsApp</span><span class="pill" style="opacity:.45">Gmail</span><span class="pill hl">Tally</span><span class="pill" style="opacity:.45">Google Sheets</span></div>
+      <div style="width:64px;height:64px;border-radius:50%;border:2px solid var(--acc);display:grid;place-items:center;background:var(--g0)"><b class="s">SSAI</b></div>
+      <div class="grid" style="justify-items:end"><span class="pill" style="opacity:.45">Orders logged</span><span class="pill hl">Invoices reconciled</span><span class="pill" style="opacity:.45">Replies sent</span><span class="pill" style="opacity:.45">Daily report</span></div>
+    </div></div></div>
+  </div>
+  <div><p class="cap">Phone</p><div class="ph"><p>No hover on touch. Tapping a tool chip does the same highlight; tapping elsewhere clears it.</p></div></div>
+  <aside class="notes"><dl>
+    <div><dt>Hub pairs</dt><dd>WhatsApp → Replies sent · Gmail → Orders logged · Tally → Invoices reconciled · Google Sheets → Daily report. Hover or focus a chip: its beam and its outcome go full Accent, the rest drop to 45% opacity, 200ms. The idle travelling beam animation pauses while hovering.</dd></div>
+    <div><dt>Button press</dt><dd>Pill: add <code>active:scale-[0.98]</code> and include transform in the transition, 160ms. Nothing else on buttons.</dd></div>
+    <div><dt>Not doing</dt><dd>No custom cursor, no particles, no glow borders, no magnetic buttons, no new libraries.</dd></div>
+  </dl></aside>
+</section>
+
+<!-- H11 H13 copy -->
+<section class="sec">
+  <header><span class="pin">Copy</span><h2>Text changes</h2><em>lib/site.ts, compare/, proof/ · Agent 4</em></header>
+  <div style="grid-column:1/3">
+    <table>
+      <tr><th>Where</th><th>Now</th><th>v2</th><th>Status</th></tr>
+      <tr><td>Email (CTA, footer, anywhere SITE.email is used)</td><td>info.softsolutionsai@gmail.com</td><td>admin.softsolutionsai@gmail.com</td><td><span class="tag ok">Approved</span></td></tr>
+      <tr><td>Proof stat 4</td><td>1 · Engineer from first message to launch</td><td>1 · Engineer who owns your project. “The person answering on WhatsApp writes the code, with the team behind them.”</td><td><span class="tag ac">Waiting on Dev</span></td></tr>
+      <tr><td>Compare row 1, agency side</td><td>NDA exchange</td><td>weeks of paperwork</td><td><span class="tag ac">Waiting on Dev</span></td></tr>
+      <tr><td>Compare row 1, our side</td><td>(none)</td><td>add: an NDA the same day, if you need one</td><td><span class="tag ac">Waiting on Dev</span></td></tr>
+      <tr><td>Compare row 4, agency side</td><td>SLA terms</td><td>a helpdesk portal</td><td><span class="tag ac">Waiting on Dev</span></td></tr>
+      <tr><td>Compare row 4, our side</td><td>forever</td><td>a written SLA, if you need one</td><td><span class="tag ac">Waiting on Dev</span></td></tr>
+    </table>
+  </div>
+  <aside class="notes"><dl><div><dt>Rule for the agent</dt><dd>Ship only the rows marked Approved. Leave “Waiting” rows exactly as they are today unless the brief is updated.</dd></div></dl></aside>
+</section>
+
+</div>
+</body>
+</html>
