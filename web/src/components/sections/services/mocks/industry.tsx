@@ -1,6 +1,8 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, animate, motion } from "motion/react";
+import { useReducedMotionSafe } from "@/lib/use-reduced-motion";
 import { cn } from "@/lib/utils";
 import { Chip, LiveDot, Meta, Panel, useSteps, type MockProps, type Tone } from "./kit";
 
@@ -25,15 +27,109 @@ const MORE_STUDENTS = [
   { name: "Rohan Verma", cls: "Class 5C · Roll 17", amt: "₹8,900" },
 ];
 
-/** step 0: Diya pending, Kabir overdue · 1: Kabir reminded on WhatsApp · 2: Diya pays by UPI */
-export function ErpMock({ live, loop, full }: MockProps & { full?: boolean }) {
-  const s = useSteps(3, live, { loop });
+/** Rupees in Indian grouping, e.g. 3849800 → "₹38,49,800" (no Intl, so server and client always agree). */
+function inr(n: number) {
+  const d = String(Math.round(n));
+  const last3 = d.slice(-3);
+  const rest = d.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ",");
+  return `₹${rest ? `${rest},${last3}` : last3}`;
+}
+
+/** Term 2 ledger totals. Collected + pending is the whole term, so the % collected and the bar follow the money. */
+const TERM = { collected: 3840000, pending: 236000, invoices: 18 };
+const DIYA_FEE = 9800;
+const KABIR_FEE = 14200;
+const TERM_TOTAL = TERM.collected + TERM.pending;
+const pctOf = (collected: number) => Number(((collected / TERM_TOTAL) * 100).toFixed(1));
+
+/** Interactive flow: idle → sending (0ms) → sent (600ms, WhatsApp chips) → paid (2.0s, Kabir pays by UPI). */
+type Flow = "idle" | "sending" | "sent" | "paid";
+const FLOW_MS = { sent: 600, paid: 2000 } as const;
+const COUNT_UP_S = 0.9;
+
+type ErpProps = MockProps & {
+  full?: boolean;
+  /**
+   * Services hero tile only (needs `full`): adds a real "Send reminders" button to the header. Before the first click
+   * the auto-story still plays (Diya pays), leaving Kabir overdue for the visitor; the click stops the story for good.
+   */
+  interactive?: boolean;
+  /** Called on the first click of "Send reminders" (the tile hides its "Try it" hint). */
+  onSend?: () => void;
+};
+
+/**
+ * step 0: Diya pending, Kabir overdue · 1: Kabir reminded on WhatsApp · 2: Diya pays by UPI.
+ * Interactive: step 0 → 1 (Diya pays); the reminder is the visitor's to send.
+ */
+export function ErpMock({ live, loop, full, interactive: interactiveProp, onSend }: ErpProps) {
+  const interactive = !!(interactiveProp && full);
+  const reduce = useReducedMotionSafe();
+  // Once the visitor clicks, the story freezes on the step it had reached.
+  const [frozen, setFrozen] = useState<number | null>(null);
+  const story = useSteps(interactive ? 2 : 3, live && frozen === null, { loop });
+  const s = frozen ?? story;
+  const [flow, setFlow] = useState<Flow>("idle");
+  const [gain, setGain] = useState(0); // 0..1 share of Kabir's fee counted into "Collected"
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const timers = useRef<number[]>([]);
+  const tween = useRef<{ stop: () => void } | null>(null);
+
+  const stop = () => {
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+    tween.current?.stop();
+    tween.current = null;
+  };
+  useEffect(() => stop, []);
+
+  const send = () => {
+    if (flow !== "idle") return; // aria-disabled, so focus stays on the button
+    if (frozen === null) {
+      setFrozen(s);
+      onSend?.();
+    }
+    if (reduce) {
+      setFlow("paid");
+      setGain(1);
+      return;
+    }
+    setFlow("sending");
+    timers.current.push(
+      window.setTimeout(() => setFlow("sent"), FLOW_MS.sent),
+      window.setTimeout(() => {
+        setFlow("paid");
+        tween.current = animate(0, 1, { duration: COUNT_UP_S, ease: [0.16, 1, 0.3, 1], onUpdate: setGain });
+      }, FLOW_MS.paid),
+    );
+  };
+
+  const reset = () => {
+    stop();
+    setFlow("idle");
+    setGain(0);
+    btnRef.current?.focus(); // the Reset button is about to unmount
+  };
+
+  const diyaPaid = interactive ? s >= 1 : s >= 2;
+  const kabirPaid = flow === "paid";
+  const whatsapped = flow === "sent" || flow === "paid";
   const status: [Tone, string][] = [
     ["ok", "Paid"],
-    s >= 2 ? ["ok", "Paid · UPI"] : ["warn", "Pending"],
-    s >= 1 ? ["accent", "Reminded"] : ["bad", "Overdue"],
+    diyaPaid ? ["ok", "Paid · UPI"] : ["warn", "Pending"],
+    interactive ? (kabirPaid ? ["ok", "Paid · UPI"] : ["bad", "Overdue"]) : s >= 1 ? ["accent", "Reminded"] : ["bad", "Overdue"],
   ];
-  const pct = s >= 2 ? 94.5 : 94.2;
+  /** Rows that get a "WhatsApp sent ✓" chip: everyone still owing when the reminders went out. */
+  const chipped = [false, interactive && whatsapped && !diyaPaid, interactive && whatsapped];
+
+  const base = diyaPaid ? TERM.collected + DIYA_FEE : TERM.collected;
+  const paidIn = KABIR_FEE * gain;
+  const collected = base + paidIn;
+  const pending = TERM_TOTAL - collected;
+  const invoices = TERM.invoices - (diyaPaid ? 1 : 0) - (kabirPaid ? 1 : 0);
+  const pct = pctOf(collected);
+  // The bar jumps to its target and eases there itself (its own CSS transition).
+  const barPct = pctOf(base + (kabirPaid ? KABIR_FEE : 0));
 
   if (!full) {
     return (
@@ -59,24 +155,71 @@ export function ErpMock({ live, loop, full }: MockProps & { full?: boolean }) {
     );
   }
 
+  const label = flow === "idle" ? "Send reminders" : flow === "paid" ? "Reminders sent ✓" : "Sending…";
+  const announce =
+    flow === "sending"
+      ? "Sending fee reminders on WhatsApp."
+      : flow === "sent"
+        ? "WhatsApp reminders sent."
+        : flow === "paid"
+          ? `Kabir Singh paid ${inr(KABIR_FEE)} by UPI. Collected ${inr(collected)}. Defaulters: 2 students.`
+          : "";
+
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between px-1">
-        <span className="flex items-center gap-2">
-          <span className="size-2 rounded-full bg-ui-ok" />
-          <Meta className="text-ui-ink">Demo school · Fees &amp; recon</Meta>
+      <div className="flex items-center justify-between gap-2 px-1">
+        <span className="flex min-w-0 items-center gap-2" aria-hidden={interactive || undefined}>
+          <span className="size-2 shrink-0 rounded-full bg-ui-ok" />
+          <Meta className={cn("text-ui-ink", interactive && "min-w-0 truncate py-px")}>Demo school · Fees &amp; recon</Meta>
         </span>
-        <Meta>Term 2 · live</Meta>
+        {interactive ? (
+          <span className="flex shrink-0 items-center">
+            {flow === "paid" && (
+              <button
+                type="button"
+                onClick={reset}
+                className="-my-1.5 h-11 rounded-full px-2.5 font-mono text-[10px] tracking-[0.1em] text-ui-ink-2 uppercase underline underline-offset-2 transition-colors duration-200 hover:text-ui-ink"
+              >
+                Reset
+              </button>
+            )}
+            {/* 44px hit area (h-11), drawn as a 32px pill; -my keeps the header row its old height. */}
+            <button
+              ref={btnRef}
+              type="button"
+              onClick={send}
+              aria-disabled={flow !== "idle" || undefined}
+              className={cn("group/send -my-1.5 flex h-11 items-center outline-none", flow !== "idle" && "cursor-default")}
+            >
+              <span
+                className={cn(
+                  "flex h-8 items-center rounded-full px-3.5 text-[12px] font-medium whitespace-nowrap transition-colors duration-200",
+                  "group-focus-visible/send:outline-2 group-focus-visible/send:outline-offset-3 group-focus-visible/send:outline-accent",
+                  flow === "idle" && "bg-ui-ink text-paper group-hover/send:bg-ui-ink/85 group-active/send:bg-ui-ink/75",
+                  (flow === "sending" || flow === "sent") && "bg-ui-panel text-ui-ink-2 ring-1 ring-ui-line",
+                  flow === "paid" && "bg-ui-ok-bg text-ui-ok",
+                )}
+              >
+                {label}
+              </span>
+            </button>
+            <span className="sr-only" aria-live="polite">
+              {announce}
+            </span>
+          </span>
+        ) : (
+          <Meta>Term 2 · live</Meta>
+        )}
       </div>
       {/* lg: wide 2×1 tile, ledger left + stats right. xl: tall 2-row tile, stats across the top + a longer ledger. */}
-      <div className="grid gap-2 lg:grid-cols-[1.6fr_1fr] xl:grid-cols-1">
+      <div className="grid gap-2 lg:grid-cols-[1.6fr_1fr] xl:grid-cols-1" aria-hidden={interactive || undefined}>
         <div className="grid grid-cols-2 gap-2 lg:order-2 lg:grid-cols-1 xl:order-1 xl:grid-cols-3">
-          <Stat k="Total collected" v={s >= 2 ? "₹38,49,800" : "₹38,40,000"} note={`${pct}% collected`} tone="ok" />
-          <Stat k="Pending" v={s >= 2 ? "₹2,26,200" : "₹2,36,000"} note={s >= 2 ? "17 invoices out" : "18 invoices out"} tone="warn" />
+          <Stat k="Total collected" v={inr(collected)} note={`${pct}% collected`} tone="ok" />
+          <Stat k="Pending" v={inr(pending)} note={`${invoices} invoices out`} tone="warn" />
           <Stat
             k="Defaulters"
-            v="3 students"
-            note={s >= 1 ? "WhatsApp alerts sent" : "Alerts queued"}
+            v={kabirPaid ? "2 students" : "3 students"}
+            note={(interactive ? whatsapped : s >= 1) ? "WhatsApp alerts sent" : "Alerts queued"}
             tone="bad"
             className="max-lg:hidden"
           />
@@ -94,11 +237,22 @@ export function ErpMock({ live, loop, full }: MockProps & { full?: boolean }) {
                 "grid grid-cols-[1fr_auto_5.5rem] items-center gap-3 py-2 text-[12px]",
                 k < STUDENTS.length - 1 ? "border-b border-ui-line" : k < STUDENTS.length + MORE_STUDENTS.length - 1 && "xl:border-b xl:border-ui-line",
                 k >= STUDENTS.length && "hidden xl:grid",
+                // Interactive: shorter tiles drop paid rows so Kabir (the row the click changes) stays above the fade.
+                interactive && k === 0 && "max-xl:hidden",
+                interactive && k === 1 && "max-lg:hidden",
               )}
             >
               <span className="min-w-0">
                 <span className="block truncate font-medium text-ui-ink">{st.name}</span>
-                <span className="block truncate font-mono text-[9.5px] text-ui-ink-2">{st.cls}</span>
+                {chipped[k] ? (
+                  // Same line box as the class line below (9.5px × 1.5), so the chip never grows the row.
+                  <span className="flex h-[1.5em] min-w-0 items-center gap-1.5 text-[9.5px]">
+                    <span className="truncate font-mono text-ui-ink-2 max-sm:hidden">{st.cls}</span>
+                    <WhatsAppChip reduce={reduce} />
+                  </span>
+                ) : (
+                  <span className="block truncate font-mono text-[9.5px] text-ui-ink-2">{st.cls}</span>
+                )}
               </span>
               <span className="text-ui-ink tabular-nums">{st.amt}</span>
               <span className="text-right">
@@ -110,10 +264,25 @@ export function ErpMock({ live, loop, full }: MockProps & { full?: boolean }) {
             <Meta>Term collection</Meta>
             <Meta className="tabular-nums">{pct}%</Meta>
           </div>
-          <Bar pct={pct} className="mt-1.5 mb-1" />
+          <Bar pct={barPct} className="mt-1.5 mb-1" />
         </Panel>
       </div>
     </div>
+  );
+}
+
+function WhatsAppChip({ reduce }: { reduce: boolean }) {
+  return (
+    <motion.span
+      initial={reduce ? false : { opacity: 0, y: 3 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+      className="inline-flex shrink-0"
+    >
+      <Chip tone="accent" className="py-[2px] text-[8.5px]">
+        WhatsApp sent ✓
+      </Chip>
+    </motion.span>
   );
 }
 
