@@ -2769,6 +2769,7 @@ export default function AdminPanelPage() {
               <AdminTeamView
                 users={data.users}
                 boards={data.boards}
+                archivedBoards={(data.archivedBoards || []).map((b) => ({ boardId: b.boardId, clientName: b.clientName }))}
                 currentUserId={data.user.id}
                 onUsersUpdated={loadOverview}
               />

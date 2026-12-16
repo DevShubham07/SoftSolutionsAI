@@ -79,6 +79,7 @@ import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
 import { ResizableSidebar } from "@/components/client/resizable-sidebar";
 import { InlineBoardName } from "@/components/client/inline-board-name";
+import { usePortalTitle } from "@/lib/use-portal-title";
 import { DescriptionEditor } from "@/components/client/description-editor";
 import { loginHrefForCurrentPage } from "@/lib/client-links";
 import { buildBoardClaudePrompt } from "@/lib/claude-prompt";
@@ -736,6 +737,9 @@ export default function ClientBoardPage() {
     setCreateList(listName || data?.board?.lists[0] || "To do");
     setShowCreateModal(true);
   }
+
+  // Tab title follows who is signed in: Admin Console, Team Workspace or Client Portal.
+  usePortalTitle(data?.user.role, data?.board?.clientName);
 
   if (loading) {
     return <BoardSkeleton />;

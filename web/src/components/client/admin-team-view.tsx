@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Check,
+  ChevronDown,
   Edit3,
   FolderKanban,
   KeyRound,
@@ -46,6 +47,8 @@ export interface AdminTeamBoard {
 interface AdminTeamViewProps {
   users: AdminTeamUser[];
   boards: AdminTeamBoard[];
+  /** Archived boards: users can still hold access to them, so they're shown (marked Archived) too. */
+  archivedBoards?: AdminTeamBoard[];
   currentUserId: string;
   onUsersUpdated: () => Promise<void> | void;
 }
@@ -53,6 +56,7 @@ interface AdminTeamViewProps {
 export function AdminTeamView({
   users,
   boards,
+  archivedBoards = [],
   currentUserId,
   onUsersUpdated,
 }: AdminTeamViewProps) {
@@ -75,12 +79,70 @@ export function AdminTeamView({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [showArchivedBoards, setShowArchivedBoards] = useState(false);
 
   const boardNameMap = useMemo(() => {
     const m = new Map<string, string>();
+    for (const b of archivedBoards) m.set(b.boardId, b.clientName);
     for (const b of boards) m.set(b.boardId, b.clientName);
     return m;
-  }, [boards]);
+  }, [boards, archivedBoards]);
+
+  const activeBoardIds = useMemo(() => new Set(boards.map((b) => b.boardId)), [boards]);
+
+  /** The active boards a user can open. Archived or deleted boards are only shown in the edit panel. */
+  function activeBoardsOf(u: AdminTeamUser): string[] {
+    return Array.from(new Set([...(u.boardIds || []), ...(u.boardId ? [u.boardId] : [])])).filter((id) =>
+      activeBoardIds.has(id)
+    );
+  }
+
+  // Edit panel: archived boards (plus any access to boards that no longer exist) sit in a collapsed dropdown.
+  const hiddenBoards = [
+    ...archivedBoards,
+    ...selectedBoards
+      .filter((id) => !boardNameMap.has(id))
+      .map((id) => ({ boardId: id, clientName: `${id} (deleted)` })),
+  ];
+  const hiddenSelected = hiddenBoards.filter((b) => selectedBoards.includes(b.boardId)).length;
+
+  function boardOption(b: AdminTeamBoard) {
+    const checked = selectedBoards.includes(b.boardId);
+    return (
+      <button
+        key={b.boardId}
+        type="button"
+        onClick={() => toggleBoard(b.boardId)}
+        className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
+          checked ? "bg-[#F4F4F5] font-semibold text-[#09090B]" : "text-[#52525B] hover:bg-[#FAFAFA]"
+        }`}
+      >
+        <span>
+          {b.clientName} <span className="font-mono text-[11px] text-[#71717A]">({b.boardId})</span>
+        </span>
+        <span
+          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+            checked ? "border-[#18181B] bg-[#18181B] text-white" : "border-[#D4D4D8] bg-white"
+          }`}
+        >
+          {checked && <Check size={11} />}
+        </span>
+      </button>
+    );
+  }
+
+  function boardChip(bid: string, extraClass = "") {
+    return (
+      <span
+        key={bid}
+        title={boardNameMap.get(bid) || bid}
+        className={`inline-flex items-center truncate rounded-md border border-[#E4E4E7] bg-[#FAFAFA] px-2 py-0.5 text-[11px] font-medium text-[#09090B] ${extraClass}`}
+      >
+        {boardNameMap.get(bid) || bid}
+      </span>
+    );
+  }
+
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -116,6 +178,7 @@ export function AdminTeamView({
     setError("");
     setConfirmingDelete(false);
     setDeleteConfirmText("");
+    setShowArchivedBoards(false);
     setModalOpen(true);
   }
 
@@ -342,9 +405,7 @@ export function AdminTeamView({
         ) : (
           <ul className="divide-y divide-[#F4F4F5]">
             {filteredUsers.map((u) => {
-              const userBoards = Array.from(
-                new Set([...(u.boardIds || []), ...(u.boardId ? [u.boardId] : [])])
-              );
+              const userBoards = activeBoardsOf(u);
               const isActive = u.active !== false;
               return (
                 <li key={u.id}>
@@ -392,14 +453,7 @@ export function AdminTeamView({
                         ) : userBoards.length === 0 ? (
                           <span className="text-[11px] text-amber-700">No boards assigned</span>
                         ) : (
-                          userBoards.map((bid) => (
-                            <span
-                              key={bid}
-                              className="inline-flex max-w-[10rem] items-center truncate rounded-md border border-[#E4E4E7] bg-[#FAFAFA] px-2 py-0.5 text-[11px] font-medium text-[#09090B]"
-                            >
-                              {boardNameMap.get(bid) || bid}
-                            </span>
-                          ))
+                          userBoards.map((bid) => boardChip(bid, "max-w-[12rem]"))
                         )}
                       </div>
                     </div>
@@ -433,9 +487,7 @@ export function AdminTeamView({
               </tr>
             ) : (
               filteredUsers.map((u) => {
-                const userBoards = Array.from(
-                  new Set([...(u.boardIds || []), ...(u.boardId ? [u.boardId] : [])])
-                );
+                const userBoards = activeBoardsOf(u);
                 const isActive = u.active !== false;
                 return (
                   <tr
@@ -475,14 +527,7 @@ export function AdminTeamView({
                         <span className="text-xs text-amber-700">No boards assigned</span>
                       ) : (
                         <div className="flex flex-wrap gap-1">
-                          {userBoards.map((bid) => (
-                            <span
-                              key={bid}
-                              className="inline-flex items-center rounded-md border border-[#E4E4E7] bg-[#FAFAFA] px-2 py-0.5 text-[11px] font-medium text-[#09090B]"
-                            >
-                              {boardNameMap.get(bid) || bid}
-                            </span>
-                          ))}
+                          {userBoards.map((bid) => boardChip(bid))}
                         </div>
                       )}
                     </td>
@@ -640,9 +685,7 @@ export function AdminTeamView({
                       ) : (
                         <div className="space-y-2">
                           {paneUsers.map((u) => {
-                            const userBoards = Array.from(
-                              new Set([...(u.boardIds || []), ...(u.boardId ? [u.boardId] : [])])
-                            );
+                            const userBoards = activeBoardsOf(u);
                             const isActive = u.active !== false;
                             return (
                               <button
@@ -830,19 +873,24 @@ export function AdminTeamView({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-semibold text-[#09090B]">
-                      Accessible boards ({selectedBoards.length} selected)
+                      Accessible boards ({selectedBoards.filter((id) => activeBoardIds.has(id)).length} selected)
                     </label>
                     <div className="flex gap-2 text-[11px] font-medium">
                       <button
                         type="button"
-                        onClick={() => setSelectedBoards(boards.map((b) => b.boardId))}
+                        // Select all / Clear act on active boards; archived access is changed in its own dropdown.
+                        onClick={() =>
+                          setSelectedBoards((prev) =>
+                            Array.from(new Set([...prev, ...boards.map((b) => b.boardId)]))
+                          )
+                        }
                         className="cursor-pointer text-[#52525B] hover:text-[#09090B]"
                       >
                         Select all
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSelectedBoards([])}
+                        onClick={() => setSelectedBoards((prev) => prev.filter((id) => !activeBoardIds.has(id)))}
                         className="cursor-pointer text-[#71717A] hover:text-[#09090B]"
                       >
                         Clear
@@ -851,39 +899,37 @@ export function AdminTeamView({
                   </div>
                   <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-[#E4E4E7] p-2">
                     {boards.length === 0 ? (
-                      <p className="py-3 text-center text-xs text-[#71717A]">No boards created yet.</p>
+                      <p className="py-3 text-center text-xs text-[#71717A]">No active boards.</p>
                     ) : (
-                      boards.map((b) => {
-                        const checked = selectedBoards.includes(b.boardId);
-                        return (
-                          <button
-                            key={b.boardId}
-                            type="button"
-                            onClick={() => toggleBoard(b.boardId)}
-                            className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
-                              checked
-                                ? "bg-[#F4F4F5] font-semibold text-[#09090B]"
-                                : "text-[#52525B] hover:bg-[#FAFAFA]"
-                            }`}
-                          >
-                            <span>
-                              {b.clientName}{" "}
-                              <span className="font-mono text-[11px] text-[#71717A]">({b.boardId})</span>
-                            </span>
-                            <span
-                              className={`flex h-4 w-4 items-center justify-center rounded border ${
-                                checked
-                                  ? "border-[#18181B] bg-[#18181B] text-white"
-                                  : "border-[#D4D4D8] bg-white"
-                              }`}
-                            >
-                              {checked && <Check size={11} />}
-                            </span>
-                          </button>
-                        );
-                      })
+                      boards.map((b) => boardOption(b))
                     )}
                   </div>
+                  {hiddenBoards.length > 0 && (
+                    <div className="rounded-xl border border-[#E4E4E7]">
+                      <button
+                        type="button"
+                        onClick={() => setShowArchivedBoards((v) => !v)}
+                        aria-expanded={showArchivedBoards}
+                        className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-[#52525B] transition hover:bg-[#FAFAFA]"
+                      >
+                        <span>
+                          Archived boards ({hiddenBoards.length})
+                          {hiddenSelected > 0 && (
+                            <span className="ml-1.5 font-normal text-[#71717A]">· {hiddenSelected} selected</span>
+                          )}
+                        </span>
+                        <ChevronDown
+                          size={14}
+                          className={`text-[#71717A] transition-transform ${showArchivedBoards ? "rotate-180" : ""}`}
+                        />
+                      </button>
+                      {showArchivedBoards && (
+                        <div className="max-h-44 space-y-1 overflow-y-auto border-t border-[#F4F4F5] p-2">
+                          {hiddenBoards.map((b) => boardOption(b))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
