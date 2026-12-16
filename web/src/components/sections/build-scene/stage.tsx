@@ -103,13 +103,13 @@ export function BuildStage() {
   const record = (k: "features" | "tests" | "deploys") => Math.round(transform(t, RECORD.weeks, RECORD[k]));
 
   return (
-    <div ref={ref} className="relative motion-safe:h-[190vh] motion-safe:md:h-[260vh]">
+    <div ref={ref} className="relative motion-safe:h-[250vh] motion-safe:md:h-[260vh]">
       <div className="top-16 overflow-hidden bg-night text-night-mute motion-safe:sticky motion-safe:h-[calc(100svh-4rem)]">
         <div className="shell flex h-full flex-col gap-4 py-5 md:gap-6 md:py-8">
           {/* Skip link: pinned scene only. On phones it floats in the eyebrow row; from md it gets its own row. */}
           {!reduce && (
             <div className="relative z-10 flex justify-end max-md:-mb-4 max-md:h-0 md:-mb-2">
-              <button type="button" onClick={skip} className={cn(SKIP_PILL, "max-md:absolute max-md:top-[3.75rem] max-md:px-2.5 max-md:text-[10px] max-md:tracking-[0.04em]")}>
+              <button type="button" onClick={skip} className={cn(SKIP_PILL, "max-md:absolute max-md:top-[1.875rem] max-md:px-2.5 max-md:text-[10px] max-md:tracking-[0.04em]")}>
                 Skip this scene <span aria-hidden>↓</span>
               </button>
             </div>
