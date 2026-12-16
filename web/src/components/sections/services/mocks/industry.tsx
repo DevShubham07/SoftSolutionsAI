@@ -170,7 +170,7 @@ export function ErpMock({ live, loop, full, interactive: interactiveProp, onSend
       <div className="flex items-center justify-between gap-2 px-1">
         <span className="flex min-w-0 items-center gap-2" aria-hidden={interactive || undefined}>
           <span className="size-2 shrink-0 rounded-full bg-ui-ok" />
-          <Meta className={cn("text-ui-ink", interactive && "min-w-0 truncate py-px")}>Demo school · Fees &amp; recon</Meta>
+          <Meta className={cn("text-ui-ink", interactive && "min-w-0 truncate py-px")}>Demo school<span className={cn(interactive && "max-sm:hidden")}> · Fees &amp; recon</span></Meta>
         </span>
         {interactive ? (
           <span className="flex shrink-0 items-center">
