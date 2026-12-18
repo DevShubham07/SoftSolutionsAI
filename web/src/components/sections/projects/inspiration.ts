@@ -147,38 +147,4 @@ export const INSPIRATION: Record<IndustryId, Reference[]> = {
       note: "Mesh gradient, WebGL globe",
     },
   ],
-  builders: [
-    {
-      name: "Hubtown",
-      image: "/inspiration/hubtown.jpg",
-      url: "https://hubtown.co.in/",
-      studio: "Unseen Studio",
-      award: "Awwwards SOTD",
-      note: "0–100 loader, Mumbai project map",
-    },
-    {
-      name: "ERA",
-      image: "/inspiration/era.png",
-      url: "https://era.estate/",
-      studio: "Vide Infra",
-      award: "Awwwards SOTD",
-      note: "3D area map, apartment selector",
-    },
-    {
-      name: "Silver Pinewood",
-      image: "/inspiration/silver-pinewood.jpg",
-      url: "https://silver-pinewood.com/",
-      studio: "Vide Infra",
-      award: "Awwwards SOTD",
-      note: "Interactive WebGL lobby sculpture",
-    },
-    {
-      name: "bbf",
-      image: "/inspiration/bbf.jpg",
-      url: "https://bbf.com/",
-      studio: "Immersive Garden",
-      award: "Nominee",
-      note: "Filterable grid, page transitions",
-    },
-  ],
 };

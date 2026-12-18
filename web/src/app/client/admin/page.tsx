@@ -43,6 +43,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { CardDetailPanel } from "@/components/client/card-detail-modal";
+import { QuickMoveDock } from "@/components/client/quick-move-dock";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
@@ -291,6 +292,10 @@ export default function AdminPanelPage() {
   const [showArchived, setShowArchived] = useState(false);
 
   const [kanbanBoardFilter, setKanbanBoardFilter] = useState<string>("all");
+
+  useEffect(() => {
+    document.title = "Admin Dashboard — SoftSolutionsAI";
+  }, []);
 
   // The open tab lives in the URL (?tab=…) so every admin screen can be linked to,
   // bookmarked, and navigated with the browser Back/Forward buttons.
@@ -1972,8 +1977,16 @@ export default function AdminPanelPage() {
                         }}
                         className="group/col flex w-[300px] shrink-0 flex-col rounded-xl transition-[background-color,box-shadow] duration-200 xl:w-auto xl:min-w-[260px] xl:flex-1"
                         style={{
-                          background: isDropTarget ? theme.soft : "#F4F4F5",
-                          boxShadow: isDropTarget ? `0 0 0 2px ${theme.color}` : undefined,
+                          background: isDropTarget
+                            ? theme.soft
+                            : dragCard && draggedIdx < 0
+                              ? `${theme.soft}80`
+                              : "#F4F4F5",
+                          boxShadow: isDropTarget
+                            ? `0 0 0 2px ${theme.color}`
+                            : dragCard && draggedIdx < 0
+                              ? `0 0 0 1.5px ${theme.color}55`
+                              : undefined,
                         }}
                       >
                         <div className="h-1 rounded-t-xl" style={{ background: theme.color }} aria-hidden />
@@ -2228,6 +2241,34 @@ export default function AdminPanelPage() {
                     );
                   })}
                 </div>
+                <QuickMoveDock
+                  active={Boolean(dragCard)}
+                  lists={combinedLists}
+                  currentList={
+                    dragCard
+                      ? data.tickets.find(
+                          (t) => t.id === dragCard.cardId && t.boardId === dragCard.boardId
+                        )?.list ?? null
+                      : null
+                  }
+                  getTheme={listTheme}
+                  onMoveTo={async (targetList) => {
+                    if (!dragCard) return;
+                    const { boardId, cardId } = dragCard;
+                    resetDrag();
+                    const destCount = data.tickets.filter(
+                      (t) => t.boardId === boardId && t.list === targetList && !t.archived && t.id !== cardId
+                    ).length;
+                    moveIssueLocally(boardId, cardId, targetList, destCount);
+                    const ok = await mutateTicket(boardId, {
+                      action: "move",
+                      cardId,
+                      list: targetList,
+                      position: destCount,
+                    });
+                    if (!ok) void loadOverview();
+                  }}
+                />
               </div>
             );
           })()}

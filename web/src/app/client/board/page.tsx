@@ -47,6 +47,7 @@ import {
   useState,
 } from "react";
 import { CardDetailPanel } from "@/components/client/card-detail-modal";
+import { QuickMoveDock } from "@/components/client/quick-move-dock";
 import {
   Avatar,
   BoardCardTile,
@@ -171,6 +172,17 @@ export default function ClientBoardPage() {
     };
   }, [mobileNavOpen]);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!data?.user?.role) return;
+    const prefix =
+      data.user.role === "admin"
+        ? "Admin Dashboard"
+        : data.user.role === "member"
+          ? "Team Dashboard"
+          : "Client Dashboard";
+    document.title = `${prefix} — SoftSolutionsAI`;
+  }, [data?.user?.role]);
 
   const [boardActivityTab, setBoardActivityTab] = useState<ActivityTab>("all");
   const [boardActivityNewest, setBoardActivityNewest] = useState(true);
@@ -2365,8 +2377,16 @@ export default function ClientBoardPage() {
                         } group/col w-full min-w-0 shrink-0 flex-col rounded-xl transition-[background-color,box-shadow] duration-200 md:w-[300px] md:[background:var(--col-bg)] xl:w-auto xl:min-w-[240px] xl:flex-1`}
                         style={
                           {
-                            "--col-bg": isDropTarget ? theme.soft : UI.column,
-                            boxShadow: isDropTarget ? `0 0 0 2px ${theme.color}` : undefined,
+                            "--col-bg": isDropTarget
+                              ? theme.soft
+                              : dragCardId && draggedIdx < 0
+                                ? `${theme.soft}80`
+                                : UI.column,
+                            boxShadow: isDropTarget
+                              ? `0 0 0 2px ${theme.color}`
+                              : dragCardId && draggedIdx < 0
+                                ? `0 0 0 1.5px ${theme.color}55`
+                                : undefined,
                           } as CSSProperties
                         }
                       >
@@ -2432,7 +2452,9 @@ export default function ClientBoardPage() {
                                 {columnCards.length}
                               </motion.span>
                               {isDoneCol && columnCards.length > 0 && (
-                                <CheckCircle2 size={16} style={{ color: theme.color }} />
+                                <span title="Done tasks auto-archive after 72 hours" className="inline-flex">
+                                  <CheckCircle2 size={16} style={{ color: theme.color }} />
+                                </span>
                               )}
                             </div>
                           )}
@@ -2677,6 +2699,25 @@ export default function ClientBoardPage() {
 
                 </div>
               </LayoutGroup>
+
+              <QuickMoveDock
+                active={Boolean(dragCardId)}
+                lists={lists}
+                currentList={
+                  dragCardId
+                    ? scopeCards.find((c) => c.id === dragCardId)?.list ?? null
+                    : null
+                }
+                getTheme={listTheme}
+                onMoveTo={(targetList) => {
+                  if (!dragCardId) return;
+                  const cardId = dragCardId;
+                  handleDragEnd();
+                  if (!canMoveTo(cardId, targetList)) return;
+                  optimisticMoveCard(cardId, targetList);
+                  void mutateCard({ action: "move", cardId, list: targetList });
+                }}
+              />
 
               {/* ===================== DASHBOARD BELOW BOARD ===================== */}
               <button
@@ -2956,6 +2997,17 @@ export default function ClientBoardPage() {
                             <span className="inline-flex items-center gap-1.5 text-[12px] font-medium tabular-nums text-[#71717A]">
                               <PriorityIcon priority={c.priority} size={13} />
                               {cardKeyMap.get(c.id)}
+                              {c.archived && (
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    c.autoArchived
+                                      ? "bg-[#ECFDF5] text-[#047857]"
+                                      : "bg-[#F4F4F5] text-[#71717A]"
+                                  }`}
+                                >
+                                  {c.autoArchived ? "Auto-archived · 72h" : "Archived"}
+                                </span>
+                              )}
                             </span>
                             <span
                               className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-medium"

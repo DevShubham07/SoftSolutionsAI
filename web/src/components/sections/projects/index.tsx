@@ -3,12 +3,10 @@
 import { useLenis } from "lenis/react";
 import { motion } from "motion/react";
 import { useEffect, useState, type MouseEvent } from "react";
-import { SITE } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { INDUSTRIES, STOPS, stopsIn } from "../voyage/data";
 import { ProjectCursor } from "./cursor";
-import { InspirationStrip } from "./inspiration-strip";
-import { OpenSlotCard, ProjectCard } from "./project-card";
+import { ProjectCard } from "./project-card";
 import { ScrollBendProvider } from "./scroll-bend";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
@@ -37,7 +35,8 @@ function MaskUp({ children, delay = 0, className }: { children: React.ReactNode;
 
 /** The /samples work list: one chapter per industry, a sticky industry index, and a pointer-following "View" cursor. */
 export function Projects() {
-  const [active, setActive] = useState<string>(INDUSTRIES[0].id);
+  const visibleIndustries = INDUSTRIES.filter((ind) => stopsIn(ind.id).length > 0);
+  const [active, setActive] = useState<string>(visibleIndustries[0]?.id || "");
   const lenis = useLenis();
 
   useEffect(() => {
@@ -66,7 +65,7 @@ export function Projects() {
         <nav aria-label="Industries" className="sticky top-16 z-30 py-3">
           <div className="shell">
             <ol className="[scrollbar-width:none] mx-auto flex w-fit max-w-full gap-1 overflow-x-auto rounded-full border border-hair bg-paper/80 p-1 shadow-ring backdrop-blur-md">
-              {INDUSTRIES.map((ind, i) => (
+              {visibleIndustries.map((ind, i) => (
                 <li key={ind.id} className="shrink-0">
                   <a
                     href={`#${ind.id}`}
@@ -90,8 +89,8 @@ export function Projects() {
           </div>
         </nav>
 
-        <div className="shell mt-10 flex flex-col gap-32 md:mt-16 md:gap-48">
-          {INDUSTRIES.map((ind, i) => {
+        <div className="shell mt-10 flex flex-col gap-28 md:mt-16 md:gap-40">
+          {visibleIndustries.map((ind, i) => {
             const stops = stopsIn(ind.id);
             return (
               <section key={ind.id} id={ind.id} data-industry={ind.id} aria-labelledby={`${ind.id}-title`}>
@@ -99,10 +98,8 @@ export function Projects() {
                   <div className="md:col-span-8">
                     <p className="font-mono text-[12px] tracking-[0.12em] text-mute uppercase">
                       <MaskUp>
-                        {pad(i + 1)} / {pad(INDUSTRIES.length)} —{" "}
-                        {stops.length
-                          ? `${pad(stops.length)} ${stops.length === 1 ? "project" : "projects"}`
-                          : "Now booking"}
+                        {pad(i + 1)} / {pad(visibleIndustries.length)} —{" "}
+                        {`${pad(stops.length)} ${stops.length === 1 ? "project" : "projects"}`}
                       </MaskUp>
                     </p>
                     <h2
@@ -117,27 +114,18 @@ export function Projects() {
                   </p>
                 </header>
 
-                <div className="mt-12 grid gap-x-5 gap-y-20 md:mt-16 md:grid-cols-2 md:gap-y-28">
-                  {stops.length ? (
-                    stops.map((s, k) => {
-                      const wide = k === stops.length - 1 && k % 2 === 0;
-                      return (
-                        <ProjectCard
-                          key={s.slug}
-                          stop={s}
-                          index={n++}
-                          total={STOPS.length}
-                          offset={k % 2 === 1}
-                          wide={wide}
-                        />
-                      );
-                    })
-                  ) : (
-                    <OpenSlotCard label={ind.label} href={SITE.whatsapp} />
-                  )}
+                <div className="mt-12 grid gap-x-6 gap-y-14 md:mt-14 md:grid-cols-2 md:gap-y-16">
+                  {stops.map((s) => (
+                    <ProjectCard
+                      key={s.slug}
+                      stop={s}
+                      index={n++}
+                      total={STOPS.length}
+                      offset={false}
+                      wide={false}
+                    />
+                  ))}
                 </div>
-
-                <InspirationStrip industry={ind.id} label={ind.label} />
               </section>
             );
           })}

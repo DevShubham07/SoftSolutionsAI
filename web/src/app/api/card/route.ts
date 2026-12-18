@@ -9,6 +9,7 @@ import {
   CardHistory,
   CardWorklog,
   DEFAULT_LISTS,
+  isDoneListName,
   listAssignableUsers,
   updateBoardWithRetry,
   userCanAccessBoard,
@@ -139,6 +140,7 @@ async function handleCardMutation(request: Request) {
           assignee,
           clientEditable,
           archived: false,
+          doneAt: isDoneListName(list) ? now : null,
           createdBy: session.name,
           createdById: session.userId,
           createdByRole: session.role,
@@ -558,6 +560,13 @@ async function handleCardMutation(request: Request) {
         const listChanged = targetList !== card.list;
         if (listChanged) {
           updates.list = targetList;
+          if (isDoneListName(targetList)) {
+            updates.doneAt = now;
+            updates.autoArchived = false;
+          } else if (isDoneListName(card.list)) {
+            updates.doneAt = null;
+            updates.autoArchived = false;
+          }
           changeEvents.push({ kind: "moved", from: card.list, to: targetList });
           historyEntries.push({
             id: makeId("hist"),
@@ -572,6 +581,11 @@ async function handleCardMutation(request: Request) {
 
         if (typeof body.archived === "boolean" && body.archived !== Boolean(card.archived)) {
           updates.archived = body.archived;
+          updates.autoArchived = false;
+          updates.archivedAt = body.archived ? now : null;
+          if (!body.archived && isDoneListName(targetList)) {
+            updates.doneAt = now;
+          }
           historyEntries.push({
             id: makeId("hist"),
             actorId: session.userId,

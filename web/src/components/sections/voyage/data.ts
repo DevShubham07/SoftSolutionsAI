@@ -1,14 +1,13 @@
-export type IndustryId = "restaurant" | "school" | "b2b" | "custom" | "builders";
+export type IndustryId = "restaurant" | "school" | "b2b" | "custom";
 
 export type Industry = { id: IndustryId; label: string; blurb: string };
 
 /** The Work page is grouped by these, in this order. A group with no stops shows an open-slot card instead. */
 export const INDUSTRIES: Industry[] = [
-  { id: "restaurant", label: "Restaurants", blurb: "Marketing, bookings and guest CRM that fill tables, not just feeds." },
-  { id: "school", label: "Schools", blurb: "School ERPs and admissions sites that admins, teachers and parents actually use." },
-  { id: "b2b", label: "B2B", blurb: "Storefronts and catalogs built to move hundreds of products without getting messy." },
-  { id: "custom", label: "Custom software", blurb: "Lending platforms, developer tools and AI workspaces built from scratch." },
-  { id: "builders", label: "Builders", blurb: "Project sites, inventory and buyer portals for real-estate builders." },
+  { id: "restaurant", label: "Restaurants", blurb: "" },
+  { id: "school", label: "Schools", blurb: "" },
+  { id: "b2b", label: "B2B", blurb: "" },
+  { id: "custom", label: "Custom software", blurb: "" },
 ];
 
 export type Stop = {
@@ -133,6 +132,45 @@ const ALL: Stop[] = [
     line: "Reads incoming calls and emails, cites its sources and drafts the reply, so a person approves instead of writing.",
     ...demo("atlas", "atlas.html"),
     poster: { src: "/samples/previews/atlas.jpg", alt: "The Atlas AI workspace dashboard" },
+  },
+  {
+    slug: "hungry-tiger",
+    industry: "restaurant",
+    name: "Hungry Tiger",
+    kind: "in-house",
+    category: "Food & beverage · D2C brand",
+    line: "Bold Indian sauces made for real life, with flavor-forward storytelling and quick online ordering.",
+    url: "https://www.eathungrytiger.com/",
+    overview: {
+      chips: ["Sauces", "Condiments", "D2C Store", "Recipes"],
+      facts: ["Flavor-first product showcase", "Direct-to-consumer checkout", "Mobile-first merchandising"],
+    },
+  },
+  {
+    slug: "topas",
+    industry: "restaurant",
+    name: "Tòpas",
+    kind: "in-house",
+    category: "Hospitality · bar & dining",
+    line: "Modern bar and tapas dining experience with atmosphere-led visuals and table reservations.",
+    url: "https://bar-topas.ch/",
+    overview: {
+      chips: ["Dining", "Bar", "Reservations", "Events"],
+      facts: ["Curated food & drink menu", "Table booking flow", "Minimalist hospitality design"],
+    },
+  },
+  {
+    slug: "delta-cafes",
+    industry: "restaurant",
+    name: "Delta Cafés",
+    kind: "in-house",
+    category: "Beverage · coffee roaster",
+    line: "Coffee heritage, blends, and café experiences organized across regions and roast profiles.",
+    url: "https://deltacafes.com/en",
+    overview: {
+      chips: ["Blends", "Capsules", "HoReCa", "Sustainability"],
+      facts: ["Multi-region catalog", "Roast & origin storytelling", "Retail & hospitality lines"],
+    },
   },
 ];
 

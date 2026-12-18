@@ -73,6 +73,8 @@ export function ProjectCard({
       {/* Leans and squashes with scroll speed, from the top edge, like the image is being dragged. */}
       <motion.div
         style={bend ? { skewY: bend.skew, scaleY: bend.squash } : undefined}
+        whileHover={{ y: -6 }}
+        transition={{ type: "spring", stiffness: 320, damping: 26 }}
         className="origin-top will-change-transform"
       >
         <motion.div
@@ -81,7 +83,7 @@ export function ProjectCard({
           viewport={{ once: true, margin: "0px 0px -12% 0px" }}
           transition={{ duration: 1.3, ease: EASE, delay: offset ? 0.12 : 0 }}
           className={cn(
-            "relative aspect-[100/65] overflow-hidden rounded-[18px] bg-stone",
+            "relative aspect-[100/65] overflow-hidden rounded-[18px] border border-black/8 bg-stone shadow-xs transition-all duration-500 group-hover/card:border-black/15 group-hover/card:shadow-[0_24px_48px_-14px_rgba(15,23,42,0.2)]",
             wide && "md:aspect-[100/46]",
           )}
         >
@@ -91,7 +93,11 @@ export function ProjectCard({
               <Poster stop={stop} sizes={wide ? "(min-width: 768px) 92vw, 100vw" : "(min-width: 768px) 46vw, 100vw"} />
             </div>
           </motion.div>
-          <span className="absolute top-4 left-4 rounded-full bg-paper/90 px-3 py-1 font-mono text-[11px] tracking-[0.08em] text-ink backdrop-blur">
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-y-0 -left-1/3 z-10 w-1/3 -skew-x-12 bg-gradient-to-r from-transparent via-white/30 to-transparent opacity-0 transition-all duration-700 ease-out group-hover/card:left-[120%] group-hover/card:opacity-100"
+          />
+          <span className="absolute top-4 left-4 z-10 rounded-full bg-paper/90 px-3 py-1 font-mono text-[11px] tracking-[0.08em] text-ink backdrop-blur transition-transform duration-300 group-hover/card:scale-105">
             {String(index + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}
           </span>
         </motion.div>

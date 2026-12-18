@@ -337,7 +337,7 @@ export function CardDetailPanel({
         ref={(el) => {
           commentRefs.current[c.id] = el;
         }}
-        className={`group/comment rounded-xl border transition-[border-color,box-shadow] duration-150 ${asReply ? "px-3 py-2" : "px-3.5 py-2.5"} ${
+        className={`group/comment min-w-0 overflow-hidden rounded-xl border transition-[border-color,box-shadow] duration-150 ${asReply ? "px-3 py-2" : "px-3.5 py-2.5"} ${
           highlighted
             ? "border-[#93C5FD] bg-[#EFF6FF] ring-2 ring-[#DBEAFE]"
             : "border-[#EDEDF0] bg-white hover:border-[#E4E4E7] hover:shadow-[0_1px_3px_rgba(16,24,40,0.06)]"
@@ -357,7 +357,7 @@ export function CardDetailPanel({
             {copiedKey === c.id ? "Copied" : "Link"}
           </button>
         </div>
-        <p className="mt-1 whitespace-pre-wrap text-[13.5px] leading-relaxed text-[#27272A]">
+        <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[13.5px] leading-relaxed text-[#27272A]">
           {renderBody(c.body, mentionNames)}
         </p>
         <div className="mt-1.5 -ml-2 flex items-center gap-1">
@@ -416,6 +416,7 @@ export function CardDetailPanel({
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
+              className="min-w-0"
             >
               {renderComment(r, true, root)}
             </motion.div>
@@ -893,7 +894,7 @@ export function CardDetailPanel({
                               </span>{" "}
                               for {item.workDate}
                             </p>
-                            {item.note && <p className="mt-1 text-[#27272A]">{item.note}</p>}
+                            {item.note && <p className="mt-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-[#27272A]">{item.note}</p>}
                             <p className="mt-0.5 text-xs text-[#A1A1AA]">{formatTime(item.timestamp)}</p>
                           </div>
                         </>
