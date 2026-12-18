@@ -47,6 +47,8 @@ import { QuickMoveDock } from "@/components/client/quick-move-dock";
 import { BoardShareModal } from "@/components/client/board-share-modal";
 import { ClaudeMcpModal } from "@/components/client/claude-mcp-modal";
 import { OpenInClaudeMenu } from "@/components/client/open-in-claude-menu";
+import { ResizableSidebar } from "@/components/client/resizable-sidebar";
+import { InlineBoardName } from "@/components/client/inline-board-name";
 import { DescriptionEditor } from "@/components/client/description-editor";
 import { AdminReportsView } from "@/components/client/admin-reports-view";
 import { AdminTeamView } from "@/components/client/admin-team-view";
@@ -356,6 +358,29 @@ export default function AdminPanelPage() {
     setBoardActionError("");
     setDeleteConfirmText("");
     setRenameText(action.kind === "rename" ? action.clientName : "");
+  }
+
+  /** Renames a board from its card on the Boards tab. Returns false (field stays open) on failure. */
+  async function renameBoardInline(boardId: string, name: string): Promise<boolean> {
+    setErrorMsg("");
+    try {
+      const res = await fetch("/api/board", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ action: "rename_board", boardId, name }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setErrorMsg(err.error || "Could not rename board");
+        return false;
+      }
+      await loadOverview();
+      return true;
+    } catch {
+      setErrorMsg("Network error, please try again");
+      return false;
+    }
   }
 
   /** Archive, restore or permanently delete a board. Returns true when it worked. */
@@ -1070,11 +1095,7 @@ export default function AdminPanelPage() {
           );
           return (
             <>
-              <aside className="hidden shrink-0 flex-col border-r border-[#E4E4E7] bg-white lg:sticky lg:top-14 lg:flex lg:h-[calc(100vh-3.5rem)] lg:w-64">
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
-                  {renderSidebar(() => {})}
-                </div>
-              </aside>
+              <ResizableSidebar>{renderSidebar(() => {})}</ResizableSidebar>
 
               <AnimatePresence>
                 {mobileNavOpen && (
@@ -2289,10 +2310,16 @@ export default function AdminPanelPage() {
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: i * 0.05 }}
                       whileHover={{ y: -2 }}
-                      className="flex flex-col overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-xs transition-all hover:border-[#D4D4D8] hover:shadow-md"
+                      // The whole card opens the board; its name (rename), buttons and links keep their own clicks.
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label")) return;
+                        if (window.getSelection()?.toString()) return;
+                        router.push(boardHref(b.boardId));
+                      }}
+                      className="flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-[#E4E4E7] bg-white shadow-xs transition-all hover:border-[#D4D4D8] hover:shadow-md"
                     >
                       <div className="flex flex-1 flex-col p-5">
-                        <ProjectSummary board={b} />
+                        <ProjectSummary board={b} onRename={(name) => renameBoardInline(b.boardId, name)} />
 
                         <div className="mt-4 grid grid-cols-2 gap-2">
                           {b.lists.map((l) => {
@@ -2783,6 +2810,7 @@ export default function AdminPanelPage() {
               <AdminTeamView
                 users={data.users}
                 boards={data.boards}
+                archivedBoards={(data.archivedBoards || []).map((b) => ({ boardId: b.boardId, clientName: b.clientName }))}
                 currentUserId={data.user.id}
                 onUsersUpdated={loadOverview}
               />
@@ -3447,6 +3475,18 @@ export default function AdminPanelPage() {
                 onMutate={async (payload) => {
                   await mutateTicket(selectedTicket.boardId, payload);
                 }}
+                moveTargets={data.boards.map((b) => ({ boardId: b.boardId, clientName: b.clientName }))}
+                onMoveToBoard={async (toBoardId) => {
+                  const moved = await mutateTicket(selectedTicket.boardId, {
+                    action: "move_to_board",
+                    cardId: selectedTicket.id,
+                    toBoardId,
+                  });
+                  if (moved) {
+                    setSelectedTicketKey(null);
+                    setHighlightCommentId(null);
+                  }
+                }}
               />
             </motion.aside>
           </>
@@ -3993,9 +4033,12 @@ function ProjectSummary({
   compact,
   active,
   onOpen,
+  onRename,
 }: {
   board: BoardSummary;
   compact?: boolean;
+  /** When set (full-size cards), the board name is click-to-rename. Returns false to keep the field open. */
+  onRename?: (name: string) => Promise<boolean>;
   /** Highlights the card whose detail pane is open. */
   active?: boolean;
   /** When set, clicking a compact card opens its detail pane instead of navigating to the board. */
@@ -4034,6 +4077,14 @@ function ProjectSummary({
               >
                 {board.clientName}
               </button>
+            ) : onRename && !compact ? (
+              <InlineBoardName
+                name={board.clientName}
+                canEdit
+                wrap
+                onRename={onRename}
+                className="max-w-full text-base font-bold text-[#09090B]"
+              />
             ) : (
               <Link
                 href={boardHref(board.boardId)}

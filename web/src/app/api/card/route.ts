@@ -9,6 +9,7 @@ import {
   CardHistory,
   CardWorklog,
   DEFAULT_LISTS,
+  getBoard,
   isDoneListName,
   listAssignableUsers,
   updateBoardWithRetry,
@@ -52,6 +53,7 @@ async function handleCardMutation(request: Request) {
       position?: number;
       sourceList?: string;
       targetList?: string;
+      toBoardId?: string;
       archived?: boolean;
       body?: string;
       parentId?: string | null;
@@ -367,6 +369,113 @@ async function handleCardMutation(request: Request) {
       });
 
       return NextResponse.json({ ok: true, movedCount });
+    }
+
+    if (action === "move_to_board") {
+      // Team only: clients' boards are separate customers, so they can't carry issues between them.
+      if (!isStaff(session.role)) {
+        return NextResponse.json({ error: "Only the team can move issues between boards" }, { status: 403 });
+      }
+      const cardId = String(body.cardId || "").trim();
+      const toBoardId = String(body.toBoardId || "").trim();
+      if (!cardId || !toBoardId) {
+        return NextResponse.json({ error: "cardId and toBoardId are required" }, { status: 400 });
+      }
+      if (toBoardId === targetBoardId) {
+        return NextResponse.json({ error: "The issue is already on that board" }, { status: 400 });
+      }
+      if (!(await userCanAccessBoard(session, toBoardId))) {
+        return NextResponse.json({ error: "You do not have access to the destination board" }, { status: 403 });
+      }
+
+      const [source, destination] = await Promise.all([getBoard(targetBoardId), getBoard(toBoardId)]);
+      if (!source || !destination) {
+        return NextResponse.json({ error: "Board not found" }, { status: 404 });
+      }
+      const original = source.cards.find((c) => c.id === cardId);
+      if (!original) {
+        return NextResponse.json({ error: "Card not found" }, { status: 404 });
+      }
+
+      // Keep the assignee only if they can work on the destination board.
+      const destinationPeople = await listAssignableUsers(toBoardId);
+      const keepAssignee =
+        original.assignee && destinationPeople.some((u) => u.id === original.assignee!.userId)
+          ? original.assignee
+          : null;
+
+      let movedCard: BoardCard | null = null;
+      const savedDestination = await updateBoardWithRetry(toBoardId, (board) => {
+        if (!board) {
+          const err = new Error("Destination board not found") as Error & { status?: number };
+          err.status = 404;
+          throw err;
+        }
+        if (board.cards.some((c) => c.id === cardId)) {
+          const err = new Error("The issue is already on that board") as Error & { status?: number };
+          err.status = 409;
+          throw err;
+        }
+        const lists = getBoardLists(board);
+        const requested = String(body.targetList || "").trim();
+        const list = lists.includes(requested)
+          ? requested
+          : lists.includes(original.list)
+            ? original.list
+            : lists[0];
+        const details =
+          `Moved from board "${source.clientName}" to "${board.clientName}"` +
+          (list !== original.list ? ` (list "${original.list}" → "${list}")` : "") +
+          (original.assignee && !keepAssignee ? `; unassigned ${original.assignee.name}, who isn't on this board` : "");
+        movedCard = {
+          ...original,
+          list,
+          position: board.cards.filter((c) => c.list === list && !c.archived).length,
+          assignee: keepAssignee,
+          updatedAt: now,
+          history: [
+            ...(original.history || []),
+            {
+              id: makeId("hist"),
+              actorId: session.userId,
+              actorName: session.name,
+              actorRole: session.role,
+              action: "moved",
+              details,
+              timestamp: now,
+            },
+          ],
+        };
+        return { ...board, updatedAt: now, cards: [...board.cards, movedCard] };
+      });
+
+      // Then take it off the source board. If that fails, undo the copy so the issue never exists twice.
+      try {
+        await updateBoardWithRetry(targetBoardId, (board) => {
+          if (!board || !board.cards.some((c) => c.id === cardId)) {
+            const err = new Error("The issue was changed or removed meanwhile. Try again.") as Error & {
+              status?: number;
+            };
+            err.status = 409;
+            throw err;
+          }
+          return { ...board, updatedAt: now, cards: board.cards.filter((c) => c.id !== cardId) };
+        });
+      } catch (err) {
+        await updateBoardWithRetry(
+          toBoardId,
+          (board) => (board ? { ...board, cards: board.cards.filter((c) => c.id !== cardId) } : board!),
+          { allowArchived: true }
+        ).catch((undoErr) => console.error("Undo of cross-board move failed:", undoErr));
+        throw err;
+      }
+
+      return NextResponse.json({
+        ok: true,
+        fromBoardId: targetBoardId,
+        toBoardId: savedDestination.boardId,
+        card: movedCard,
+      });
     }
 
     if (action === "delete") {

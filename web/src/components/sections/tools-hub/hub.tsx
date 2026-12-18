@@ -18,6 +18,9 @@ const OUTCOMES: [string, LucideIcon][] = [
   ["Daily report", ChartColumn],
 ];
 
+/** Tool index → outcome index (into OUTCOMES). */
+const PAIR: number[] = [2, 0, 1, 3];
+
 type Beam = { d: string; out: boolean };
 
 const curveH = (x1: number, y1: number, x2: number, y2: number) => {
@@ -29,11 +32,49 @@ const curveV = (x1: number, y1: number, x2: number, y2: number) => {
   return `M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}`;
 };
 
-function Chip({ label, icon: Icon }: { label: string; icon: LucideIcon }) {
+type ChipState = { on: boolean; dim: boolean; pressed: boolean };
+
+function Chip({
+  label,
+  icon: Icon,
+  pair,
+  state,
+  onHover,
+  onFocusPair,
+  onTap,
+}: {
+  label: string;
+  icon: LucideIcon;
+  pair: number;
+  state: ChipState;
+  onHover: (pair: number | null) => void;
+  onFocusPair: (pair: number | null) => void;
+  onTap: (pair: number) => void;
+}) {
+  const touch = useRef(false);
   return (
-    <li className="inline-flex items-center gap-2.5 rounded-full border border-hair bg-paper px-4 py-2.5 text-[15px] whitespace-nowrap text-ink">
-      <Icon className="size-4 text-graphite" strokeWidth={1.75} aria-hidden />
-      {label}
+    <li className={`transition-opacity duration-200 ${state.dim ? "opacity-45" : ""}`}>
+      <button
+        type="button"
+        aria-pressed={state.pressed}
+        onPointerDown={(e) => {
+          touch.current = e.pointerType !== "mouse";
+        }}
+        onPointerEnter={(e) => e.pointerType === "mouse" && onHover(pair)}
+        onPointerLeave={(e) => e.pointerType === "mouse" && onHover(null)}
+        onFocus={(e) => e.currentTarget.matches(":focus-visible") && onFocusPair(pair)}
+        onBlur={() => onFocusPair(null)}
+        onClick={() => {
+          if (touch.current) onTap(pair);
+          touch.current = false;
+        }}
+        className={`inline-flex items-center gap-2.5 rounded-full border bg-paper px-4 py-2.5 text-[15px] whitespace-nowrap text-ink transition-[border-color,box-shadow] duration-200 ${
+          state.on ? "border-accent ring-2 ring-accent" : "border-hair ring-0 ring-transparent"
+        }`}
+      >
+        <Icon className="size-4 text-graphite" strokeWidth={1.75} aria-hidden />
+        {label}
+      </button>
     </li>
   );
 }
@@ -47,6 +88,19 @@ export function HubDiagram() {
   const [beams, setBeams] = useState<Beam[]>([]);
   const inView = useInView(panel, { amount: 0.35 });
   const reduce = useReducedMotionSafe();
+  const [hover, setHover] = useState<number | null>(null);
+  const [focus, setFocus] = useState<number | null>(null);
+  const [pinned, setPinned] = useState<number | null>(null);
+  const active = hover ?? focus ?? pinned; // tool index of the highlighted pair
+  const tap = (p: number) => setPinned((c) => (c === p ? null : p));
+  const stateOf = (pair: number): ChipState => ({
+    on: active === pair,
+    dim: active !== null && active !== pair,
+    pressed: pinned === pair,
+  });
+  // Per-chip beams only exist side by side (4 + 4); stacked keeps its two group beams untouched.
+  const perChip = beams.length === 8;
+  const hl = perChip && active !== null;
 
   useEffect(() => {
     const el = panel.current;
@@ -58,7 +112,14 @@ export function HubDiagram() {
         const b = n.getBoundingClientRect();
         const l = b.left - base.left;
         const t = b.top - base.top;
-        return { l, t, r: l + b.width, b: t + b.height, cx: l + b.width / 2, cy: t + b.height / 2 };
+        return {
+          l,
+          t,
+          r: l + b.width,
+          b: t + b.height,
+          cx: l + b.width / 2,
+          cy: t + b.height / 2,
+        };
       };
       const h = box(h0);
       const tg = box(t0);
@@ -92,48 +153,68 @@ export function HubDiagram() {
   }, []);
 
   return (
-    <div ref={panel} className="relative rounded-tile bg-stone px-5 py-10 md:px-12 md:py-16">
+    <div
+      ref={panel}
+      onClick={(e) => {
+        if (!(e.target as Element).closest("button")) setPinned(null);
+      }}
+      className="relative rounded-tile bg-stone px-5 py-10 md:px-12 md:py-16"
+    >
       <svg className="pointer-events-none absolute inset-0 size-full" aria-hidden>
-        {beams.map((b, i) => (
-          <g key={i}>
-            <motion.path
-              d={b.d}
-              fill="none"
-              className="stroke-ink/25"
-              strokeWidth={1.25}
-              strokeDasharray="3 5"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: inView || reduce ? 1 : 0 }}
-              transition={{ duration: 0.6, delay: reduce ? 0 : (b.out ? 0.45 : 0) + (i % 4) * 0.07 }}
-            />
-            {inView && !reduce && (
+        {beams.map((b, i) => {
+          const mine = hl && (i === active || i === 4 + PAIR[active]);
+          return (
+            <g key={i} className="transition-opacity duration-200" style={{ opacity: hl && !mine ? 0.45 : 1 }}>
               <motion.path
                 d={b.d}
                 fill="none"
-                className="stroke-accent"
-                strokeWidth={2}
-                strokeLinecap="round"
-                initial={{ pathLength: 0.14, pathOffset: 0, opacity: 0 }}
-                animate={{ pathOffset: [0, 0.86], opacity: [0, 1, 1, 0] }}
+                className="stroke-ink/25"
+                strokeWidth={1.25}
+                strokeDasharray="3 5"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: inView || reduce ? 1 : 0 }}
                 transition={{
-                  duration: 1.4,
-                  ease: [0.16, 1, 0.3, 1],
-                  repeat: Infinity,
-                  repeatDelay: 2,
-                  delay: (b.out ? 1.2 : 0.3) + (i % 4) * 0.35,
+                  duration: 0.6,
+                  delay: reduce ? 0 : (b.out ? 0.45 : 0) + (i % 4) * 0.07,
                 }}
               />
-            )}
-          </g>
-        ))}
+              <path
+                d={b.d}
+                fill="none"
+                className="stroke-accent transition-opacity duration-200"
+                strokeWidth={2}
+                strokeLinecap="round"
+                style={{ opacity: mine ? 1 : 0 }}
+              />
+              {inView && !reduce && !hl && (
+                <motion.path
+                  d={b.d}
+                  fill="none"
+                  className="stroke-accent"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  initial={{ pathLength: 0.14, pathOffset: 0, opacity: 0 }}
+                  animate={{ pathOffset: [0, 0.86], opacity: [0, 1, 1, 0] }}
+                  transition={{
+                    duration: 1.4,
+                    ease: [0.16, 1, 0.3, 1],
+                    repeat: Infinity,
+                    repeatDelay: 2,
+                    delay: (b.out ? 1.2 : 0.3) + (i % 4) * 0.35,
+                  }}
+                />
+              )}
+            </g>
+          );
+        })}
       </svg>
 
       <div className="relative flex flex-col items-center gap-14 lg:flex-row lg:justify-between lg:gap-8">
         <div className="flex flex-col items-center lg:items-start">
           <p className="t-eyebrow text-mute">Your tools</p>
           <ul ref={tools} aria-label="Your tools" className="mt-4 flex flex-wrap justify-center gap-2.5 lg:flex-col lg:items-start lg:gap-3">
-            {TOOLS.map(([label, icon]) => (
-              <Chip key={label} label={label} icon={icon} />
+            {TOOLS.map(([label, icon], t) => (
+              <Chip key={label} label={label} icon={icon} pair={t} state={stateOf(t)} onHover={setHover} onFocusPair={setFocus} onTap={tap} />
             ))}
           </ul>
         </div>
@@ -151,9 +232,10 @@ export function HubDiagram() {
         <div className="flex flex-col items-center lg:items-end">
           <p className="t-eyebrow text-mute">What gets done</p>
           <ul ref={outs} aria-label="What gets done" className="mt-4 flex flex-wrap justify-center gap-2.5 lg:flex-col lg:items-end lg:gap-3">
-            {OUTCOMES.map(([label, icon]) => (
-              <Chip key={label} label={label} icon={icon} />
-            ))}
+            {OUTCOMES.map(([label, icon], o) => {
+              const t = PAIR.indexOf(o);
+              return <Chip key={label} label={label} icon={icon} pair={t} state={stateOf(t)} onHover={setHover} onFocusPair={setFocus} onTap={tap} />;
+            })}
           </ul>
         </div>
       </div>

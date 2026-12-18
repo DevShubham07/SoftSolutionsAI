@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { getSessionFromCookies } from "@/lib/client-auth";
+import { isStaff } from "@/lib/roles";
 import {
   createApiTokenRecord,
   listUserApiTokens,
@@ -12,8 +13,8 @@ export async function GET(request: Request) {
   if (!session) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   }
-  if (session.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+  if (!isStaff(session.role)) {
+    return NextResponse.json({ error: "Admin or team access required" }, { status: 403 });
   }
   const tokens = await listUserApiTokens(session.userId);
   const origin = (process.env.APP_URL || new URL(request.url).origin).replace(/\/+$/, "");
@@ -28,8 +29,8 @@ export async function POST(request: Request) {
   if (!session) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   }
-  if (session.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+  if (!isStaff(session.role)) {
+    return NextResponse.json({ error: "Admin or team access required" }, { status: 403 });
   }
 
   try {
@@ -74,8 +75,8 @@ export async function DELETE(request: Request) {
   if (!session) {
     return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   }
-  if (session.role !== "admin") {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+  if (!isStaff(session.role)) {
+    return NextResponse.json({ error: "Admin or team access required" }, { status: 403 });
   }
 
   try {

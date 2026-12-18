@@ -44,6 +44,9 @@ export interface CardDetailProps {
   saving: boolean;
   onClose?: () => void;
   onMutate: (payload: Record<string, unknown>) => Promise<void>;
+  /** Boards this issue can be moved to (staff only). Shown as a "Board" picker when given with onMoveToBoard. */
+  moveTargets?: { boardId: string; clientName: string }[];
+  onMoveToBoard?: (toBoardId: string) => Promise<void>;
 }
 
 type ActivityTab = "all" | "comments" | "history" | "worklog";
@@ -113,8 +116,11 @@ export function CardDetailPanel({
   saving,
   onClose,
   onMutate,
+  moveTargets,
+  onMoveToBoard,
 }: CardDetailProps) {
   const formId = useId();
+  const [movingBoard, setMovingBoard] = useState(false);
   const [title, setTitle] = useState(card.title);
   const [description, setDescription] = useState(card.description || "");
   const [list, setList] = useState(card.list);
@@ -552,8 +558,8 @@ export function CardDetailPanel({
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
-          {/* Claude/MCP access is admin-only for now. */}
-          {userRole === "admin" && (
+          {/* Claude access is for staff (admins and team members). */}
+          {staff && (
             <OpenInClaudeMenu
               compact
               getPrompt={() =>
@@ -962,6 +968,43 @@ export function CardDetailPanel({
               Details
             </p>
             <div className="space-y-0.5 p-2">
+              {staff && onMoveToBoard && moveTargets && moveTargets.length > 0 && (
+                <DetailRow label="Board">
+                  <select
+                    value={boardId}
+                    disabled={movingBoard || saving}
+                    aria-label="Move to board"
+                    title="Move this issue to another board"
+                    onChange={async (e) => {
+                      const toBoardId = e.target.value;
+                      const target = moveTargets.find((b) => b.boardId === toBoardId);
+                      if (!target || toBoardId === boardId) return;
+                      const ok = window.confirm(
+                        `Move "${card.title}" to "${target.clientName}"?\n\n` +
+                          `It gets a new issue key there, and later issues on "${clientName}" are renumbered. ` +
+                          "Comments, history and work logs move with it."
+                      );
+                      if (!ok) return;
+                      setMovingBoard(true);
+                      try {
+                        await onMoveToBoard(toBoardId);
+                      } finally {
+                        setMovingBoard(false);
+                      }
+                    }}
+                    className={`${fieldClass} cursor-pointer truncate`}
+                  >
+                    <option value={boardId}>{clientName}</option>
+                    {moveTargets
+                      .filter((b) => b.boardId !== boardId)
+                      .map((b) => (
+                        <option key={b.boardId} value={b.boardId}>
+                          Move to {b.clientName}
+                        </option>
+                      ))}
+                  </select>
+                </DetailRow>
+              )}
               <DetailRow label="Assignee">
                 <div
                   className="relative"
