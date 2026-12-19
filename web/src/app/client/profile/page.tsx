@@ -37,9 +37,10 @@ interface ProfileData {
 }
 
 interface NotificationSettings {
-  prefs: { telegram: boolean };
+  prefs: { telegram: boolean; email?: boolean };
   telegram: { connected: boolean; username: string | null };
-  channels: { telegram: boolean };
+  channels: { telegram: boolean; email?: boolean };
+  emailAddress?: string;
 }
 
 const ROLE_BADGE: Record<ProfileData["role"], { label: string; cls: string }> = {
@@ -69,7 +70,11 @@ export default function ProfilePage() {
   const [notifSettings, setNotifSettings] = useState<NotificationSettings | null>(null);
   const [notifBusy, setNotifBusy] = useState<string | null>(null);
   const [waitingTelegram, setWaitingTelegram] = useState(false);
-  const [notifStatus, setNotifStatus] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [notifStatus, setNotifStatus] = useState<{
+    tone: "ok" | "error";
+    text: string;
+    previewUrl?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     document.title = "Profile — SoftSolutionsAI";
@@ -190,15 +195,41 @@ export default function ProfilePage() {
     }
   }
 
+  async function handleToggleEmail() {
+    if (!notifSettings) return;
+    const next = notifSettings.prefs.email === false;
+    const json = (await postNotif("prefs", { email: next })) as NotificationSettings | null;
+    if (json) {
+      setNotifSettings(json);
+      setNotifStatus({
+        tone: "ok",
+        text: next ? "Email notifications resumed." : "Email notifications paused.",
+      });
+    }
+  }
+
   async function handleTestNotification() {
-    const json = (await postNotif("test")) as { sent: string[]; failed: string[] } | null;
+    const json = (await postNotif("test")) as {
+      sent: string[];
+      failed: string[];
+      emailPreviewUrl?: string | null;
+      emailError?: string | null;
+    } | null;
     if (!json) return;
     if (json.failed.length > 0) {
-      setNotifStatus({ tone: "error", text: "Telegram delivery failed." });
-    } else if (json.sent.includes("telegram")) {
-      setNotifStatus({ tone: "ok", text: "Test notification sent to Telegram & bell." });
+      setNotifStatus({
+        tone: "error",
+        text: `${json.failed.join(" & ")} delivery failed${json.emailError ? `: ${json.emailError}` : "."}`,
+      });
     } else {
-      setNotifStatus({ tone: "ok", text: "Test notification sent to in-app bell." });
+      const channels = json.sent.filter((c) => c !== "in-app").join(" & ");
+      setNotifStatus({
+        tone: "ok",
+        text: channels
+          ? `Test notification sent via ${channels} & in-app bell.`
+          : "Test notification sent to in-app bell.",
+        previewUrl: json.emailPreviewUrl,
+      });
     }
   }
 
@@ -652,27 +683,80 @@ export default function ProfilePage() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-semibold text-[#09090B]">Email</p>
-                        <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-medium text-[#71717A]">
-                          Coming soon
-                        </span>
+                        {!notifSettings?.channels.email ? (
+                          <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[11px] font-medium text-[#71717A]">
+                            Not configured
+                          </span>
+                        ) : notifSettings.prefs.email !== false ? (
+                          <span className="rounded-full bg-[#F0FDF4] px-2 py-0.5 text-[11px] font-semibold text-[#15803D]">
+                            Active
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-semibold text-[#B45309]">
+                            Paused
+                          </span>
+                        )}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-[#71717A]">
-                        Will deliver updates to {profile.email} once SMTP email is enabled.
+                        {!notifSettings?.channels.email
+                          ? "Email delivery is not set up on the server yet."
+                          : notifSettings.prefs.email !== false
+                            ? `Delivering updates to ${profile.email}`
+                            : "Email notifications are paused — resume anytime."}
                       </p>
                     </div>
                   </div>
+                  {notifSettings?.channels.email && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleToggleEmail}
+                        disabled={notifBusy !== null}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3 text-xs font-medium text-[#18181B] transition hover:bg-[#F4F4F5] disabled:opacity-50"
+                      >
+                        {notifBusy === "prefs" ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : notifSettings.prefs.email !== false ? (
+                          <Pause size={13} />
+                        ) : (
+                          <Play size={13} />
+                        )}
+                        {notifSettings.prefs.email !== false ? "Pause" : "Resume"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleTestNotification}
+                        disabled={notifBusy !== null}
+                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[#E4E4E7] bg-white px-3 text-xs font-medium text-[#18181B] transition hover:bg-[#F4F4F5] disabled:opacity-50"
+                      >
+                        {notifBusy === "test" && <Loader2 size={13} className="animate-spin" />}
+                        Send test
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {notifStatus && (
                 <div
-                  className={`border-t px-6 py-3 text-xs font-medium ${
+                  className={`flex flex-wrap items-center justify-between gap-2 border-t px-6 py-3 text-xs font-medium ${
                     notifStatus.tone === "error"
                       ? "border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]"
                       : "border-[#BBF7D0] bg-[#F0FDF4] text-[#15803D]"
                   }`}
                 >
-                  {notifStatus.text}
+                  <span>{notifStatus.text}</span>
+                  {notifStatus.previewUrl && (
+                    <a
+                      href={notifStatus.previewUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 underline hover:opacity-80"
+                    >
+                      Open Ethereal email preview
+                      <ExternalLink size={12} />
+                    </a>
+                  )}
                 </div>
               )}
             </section>

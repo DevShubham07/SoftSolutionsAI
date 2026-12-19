@@ -8,6 +8,7 @@ import {
   Check,
   CheckCheck,
   Loader2,
+  Mail,
   MessageSquare,
   PlusCircle,
   Send,
@@ -19,9 +20,10 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { clsx } from "clsx";
 
 interface Settings {
-  prefs: { telegram: boolean };
+  prefs: { telegram: boolean; email?: boolean };
   telegram: { connected: boolean; username: string | null };
-  channels: { telegram: boolean };
+  channels: { telegram: boolean; email?: boolean };
+  emailAddress?: string;
 }
 
 export interface FeedNotification {
@@ -292,10 +294,10 @@ export function NotificationsMenu({
     router.push(`${path}?${params.toString()}`);
   }
 
-  async function togglePref(value: boolean) {
+  async function togglePref(channel: "telegram" | "email", value: boolean) {
     if (!settings) return;
-    setSettings({ ...settings, prefs: { ...settings.prefs, telegram: value } });
-    const json = await post("prefs", { telegram: value });
+    setSettings({ ...settings, prefs: { ...settings.prefs, [channel]: value } });
+    const json = await post("prefs", { [channel]: value });
     if (json) setSettings(json as Settings);
     else void loadSettings();
   }
@@ -319,13 +321,26 @@ export function NotificationsMenu({
   }
 
   async function sendTest() {
-    const json = (await post("test")) as { sent: string[]; failed: string[] } | null;
+    const json = (await post("test")) as {
+      sent: string[];
+      failed: string[];
+      emailPreviewUrl?: string | null;
+      emailError?: string | null;
+    } | null;
     if (!json) return;
     void loadFeed();
     if (json.failed.length > 0) {
-      setMessage({ tone: "error", text: "Telegram delivery failed" });
-    } else if (json.sent.includes("telegram")) {
-      setMessage({ tone: "ok", text: "Test sent" });
+      const detail = json.emailError ? `: ${json.emailError}` : "";
+      setMessage({
+        tone: "error",
+        text: `${json.failed.join(" & ")} failed${detail}`,
+      });
+    } else if (json.sent.includes("email") || json.sent.includes("telegram")) {
+      const channels = json.sent.filter((c) => c !== "in-app").join(" + ");
+      setMessage({
+        tone: "ok",
+        text: json.emailPreviewUrl ? `Test sent (${channels}) — preview logged` : `Test sent (${channels})`,
+      });
     } else {
       setMessage({ tone: "ok", text: "Test sent to the bell" });
     }
@@ -613,14 +628,38 @@ export function NotificationsMenu({
               )}
             </div>
 
-            {/* Telegram */}
-            <div className="border-t border-[#E4E4E7] bg-[#FAFAFA] px-4 py-3">
+            {/* Email + Telegram */}
+            <div className="space-y-3 border-t border-[#E4E4E7] bg-[#FAFAFA] px-4 py-3">
               {!s ? (
                 <div className="flex items-center gap-2 text-xs text-[#71717A]">
-                  <Loader2 size={13} className="animate-spin" /> Loading Telegram settings…
+                  <Loader2 size={13} className="animate-spin" /> Loading notification settings…
                 </div>
               ) : (
                 <>
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#EEF2FF] text-[#4F46E5]">
+                      <Mail size={15} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] font-semibold text-[#09090B]">Email</p>
+                      <p className="truncate text-xs text-[#71717A]">
+                        {!s.channels.email
+                          ? "Not set up on the server yet"
+                          : s.emailAddress
+                            ? `Sending to ${s.emailAddress}`
+                            : "Enabled for board updates"}
+                      </p>
+                    </div>
+                    {s.channels.email && (
+                      <Switch
+                        label="Email notifications"
+                        checked={s.prefs.email !== false}
+                        disabled={busy === "prefs"}
+                        onChange={(v) => void togglePref("email", v)}
+                      />
+                    )}
+                  </div>
+
                   <div className="flex items-center gap-3">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#E6F6FD] text-[#229ED9]">
                       <Send size={15} />
@@ -642,7 +681,7 @@ export function NotificationsMenu({
                         label="Telegram notifications"
                         checked={s.prefs.telegram}
                         disabled={busy === "prefs"}
-                        onChange={togglePref}
+                        onChange={(v) => void togglePref("telegram", v)}
                       />
                     ) : s.channels.telegram ? (
                       <button

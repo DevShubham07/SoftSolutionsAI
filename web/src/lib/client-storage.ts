@@ -145,9 +145,10 @@ export interface StoredUser {
 
 export interface NotificationPrefs {
   telegram: boolean;
+  email?: boolean;
 }
 
-export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = { telegram: true };
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = { telegram: true, email: true };
 
 /** One entry in a user's in-app notification feed (the bell). */
 export interface InAppNotification {
