@@ -102,18 +102,173 @@ function linkifyText(text: string): ReactNode {
   });
 }
 
-/** Highlights a leading "@Name" (a known person) and turns URLs into clickable links. */
+/** Highlights all "@Name" mentions and turns URLs into clickable links. */
 function renderBody(body: string, names: string[]): ReactNode {
-  const name = names
-    .filter(Boolean)
-    .sort((x, y) => y.length - x.length)
-    .find((n) => body.startsWith(`@${n}`));
-  if (!name) return linkifyText(body);
+  const uniqueNames = Array.from(new Set(names.filter(Boolean))).sort((a, b) => b.length - a.length);
+  if (uniqueNames.length === 0) return linkifyText(body);
+
+  const escaped = uniqueNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const mentionRe = new RegExp(`(@(?:${escaped.join("|")}))(?=$|\\s|[.,!?;:)])`, "g");
+  const parts = body.split(mentionRe);
+  if (parts.length === 1) return linkifyText(body);
+
+  return parts.map((part, i) => {
+    if (i % 2 === 1) {
+      return (
+        <span key={`m-${i}`} className="rounded bg-[#EFF6FF] px-1 font-medium text-[#1D4ED8]">
+          {part}
+        </span>
+      );
+    }
+    return <span key={`t-${i}`}>{linkifyText(part)}</span>;
+  });
+}
+
+function MentionTextarea({
+  textareaRef,
+  value,
+  onChange,
+  users,
+  placeholder,
+  rows = 2,
+  className,
+  onEscape,
+}: {
+  textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
+  value: string;
+  onChange: (next: string) => void;
+  users: AssignableUser[];
+  placeholder?: string;
+  rows?: number;
+  className?: string;
+  onEscape?: () => void;
+}) {
+  const localRef = useRef<HTMLTextAreaElement>(null);
+  const ref = textareaRef || localRef;
+  const [mentionRange, setMentionRange] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  const matches = mentionRange
+    ? users
+        .filter((u) => {
+          const q = mentionRange.query.toLowerCase();
+          return !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+        })
+        .slice(0, 6)
+    : [];
+
+  function detectMention(text: string, caret: number | null) {
+    if (caret === null) {
+      setMentionRange(null);
+      return;
+    }
+    const before = text.slice(0, caret);
+    const match = before.match(/(^|\s)@([^\s@]*)$/);
+    if (!match) {
+      setMentionRange(null);
+      return;
+    }
+    const atStart = caret - match[2].length - 1;
+    setMentionRange({ start: atStart, end: caret, query: match[2] });
+    setActiveIdx(0);
+  }
+
+  function insertMention(user: AssignableUser) {
+    if (!mentionRange) return;
+    const before = value.slice(0, mentionRange.start);
+    const after = value.slice(mentionRange.end);
+    const inserted = `@${user.name} `;
+    const next = `${before}${inserted}${after}`;
+    const nextPos = before.length + inserted.length;
+    onChange(next);
+    setMentionRange(null);
+    window.requestAnimationFrame(() => {
+      const el = ref.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextPos, nextPos);
+      }
+    });
+  }
+
   return (
-    <>
-      <span className="rounded bg-[#EFF6FF] px-1 font-medium text-[#1D4ED8]">@{name}</span>
-      {linkifyText(body.slice(name.length + 1))}
-    </>
+    <div className="relative">
+      <textarea
+        ref={ref}
+        value={value}
+        onChange={(e) => {
+          const next = e.target.value;
+          onChange(next);
+          detectMention(next, e.target.selectionStart);
+        }}
+        onClick={(e) => detectMention(e.currentTarget.value, e.currentTarget.selectionStart)}
+        onKeyDown={(e) => {
+          if (mentionRange && matches.length > 0) {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActiveIdx((i) => (i + 1) % matches.length);
+              return;
+            }
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActiveIdx((i) => (i - 1 + matches.length) % matches.length);
+              return;
+            }
+            if (e.key === "Enter" || e.key === "Tab") {
+              e.preventDefault();
+              insertMention(matches[activeIdx] || matches[0]);
+              return;
+            }
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setMentionRange(null);
+              return;
+            }
+          }
+          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            e.currentTarget.form?.requestSubmit();
+            return;
+          }
+          if (e.key === "Escape" && onEscape) {
+            e.stopPropagation();
+            onEscape();
+          }
+        }}
+        placeholder={placeholder}
+        rows={rows}
+        className={className}
+      />
+      {mentionRange && matches.length > 0 && (
+        <div
+          role="listbox"
+          aria-label="Mention someone"
+          className="absolute bottom-full left-0 z-30 mb-1.5 w-64 overflow-hidden rounded-xl border border-[#E4E4E7] bg-white py-1 shadow-xl"
+        >
+          <p className="px-2.5 py-1 text-[10.5px] font-semibold tracking-wider text-[#A1A1AA] uppercase">
+            Mention people
+          </p>
+          {matches.map((u, idx) => (
+            <button
+              key={u.id}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                insertMention(u);
+              }}
+              className={`flex w-full cursor-pointer items-center gap-2.5 px-2.5 py-1.5 text-left text-xs transition-colors ${
+                idx === activeIdx ? "bg-[#EFF6FF] text-[#1D4ED8]" : "text-[#18181B] hover:bg-[#F4F4F5]"
+              }`}
+            >
+              <Avatar name={u.name} size={22} />
+              <span className="min-w-0 flex-1 truncate font-medium">{u.name}</span>
+              <span className="shrink-0 text-[10.5px] text-[#71717A]">{roleLabel(u.role)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -472,25 +627,17 @@ export function CardDetailPanel({
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
               onSubmit={(e) => handleReplySubmit(e, root.id)}
-              className="overflow-hidden"
+              className="overflow-visible"
             >
-              <textarea
-                ref={replyInputRef}
+              <MentionTextarea
+                textareaRef={replyInputRef}
                 value={replyBody}
-                onChange={(e) => setReplyBody(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    e.currentTarget.form?.requestSubmit();
-                  }
-                  if (e.key === "Escape") {
-                    e.stopPropagation();
-                    setReplyingTo(null);
-                  }
-                }}
-                placeholder={`Reply to ${root.authorName}…`}
+                onChange={setReplyBody}
+                users={assignableUsers}
+                placeholder={`Reply to ${root.authorName}… Type @ to mention`}
                 rows={2}
                 className={`${boxClass} min-h-[64px] resize-y bg-white [field-sizing:content]`}
+                onEscape={() => setReplyingTo(null)}
               />
               <div className="flex items-center gap-2 pt-2">
                 <button type="submit" disabled={saving || !replyBody.trim()} className={primaryBtn}>
@@ -800,16 +947,11 @@ export function CardDetailPanel({
                   <MessageSquare size={14} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <textarea
+                  <MentionTextarea
                     value={commentBody}
-                    onChange={(e) => setCommentBody(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                        e.preventDefault();
-                        e.currentTarget.form?.requestSubmit();
-                      }
-                    }}
-                    placeholder="Add a comment…"
+                    onChange={setCommentBody}
+                    users={assignableUsers}
+                    placeholder="Add a comment… Type @ to mention someone"
                     rows={2}
                     className={`${boxClass} resize-y [field-sizing:content] min-h-[64px]`}
                   />

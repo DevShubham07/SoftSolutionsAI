@@ -33,7 +33,7 @@ export type NotifyEvent =
   | { kind: "created" }
   | { kind: "assigned" }
   | { kind: "moved"; from: string; to: string }
-  | { kind: "comment"; comment: CardComment; parentAuthorId?: string | null };
+  | { kind: "comment"; comment: CardComment; parentAuthorId?: string | null; mentionedUserIds?: string[] };
 
 export interface NotifyInput {
   event: NotifyEvent;
@@ -146,10 +146,13 @@ function render(input: NotifyInput, recipient: StoredUser): Rendered {
       };
     case "comment": {
       const isReplyToYou = event.parentAuthorId === recipient.id;
+      const isMentioned = event.mentionedUserIds?.includes(recipient.id);
       return {
         headline: isReplyToYou
           ? `${actor.name} replied to your comment`
-          : `${actor.name} ${event.comment.parentId ? "replied in a thread" : "commented"}`,
+          : isMentioned
+            ? `${actor.name} mentioned you`
+            : `${actor.name} ${event.comment.parentId ? "replied in a thread" : "commented"}`,
         quote: truncate(event.comment.body, 600),
       };
     }
@@ -197,6 +200,7 @@ function recipientIds(input: NotifyInput): { ids: Set<string>; includeAdmins: bo
       add(card.assignee?.userId);
       add(creatorId(card));
       add(event.parentAuthorId);
+      for (const id of event.mentionedUserIds || []) add(id);
       for (const c of card.comments || []) add(c.authorId);
       return { ids, includeAdmins: clientActor && !card.assignee };
   }
