@@ -56,9 +56,6 @@ export interface BoardCard {
   assignee?: CardAssignee | null;
   clientEditable?: boolean;
   archived: boolean;
-  autoArchived?: boolean;
-  archivedAt?: string | null;
-  doneAt?: string | null;
   createdBy: string;
   /** User id of the reporter. Older cards lack it; fall back to the "created" history entry. */
   createdById?: string;
@@ -304,83 +301,9 @@ export async function listClientBoards(): Promise<{ boardId: string; clientName:
   return result;
 }
 
-export const DONE_AUTO_ARCHIVE_HOURS = 72;
-const DONE_AUTO_ARCHIVE_MS = DONE_AUTO_ARCHIVE_HOURS * 60 * 60 * 1000;
-
-export function isDoneListName(list: string): boolean {
-  return list.trim().toLowerCase() === "done";
-}
-
-function resolveCardDoneTimestamp(card: BoardCard): number {
-  if (card.doneAt) {
-    const parsed = Date.parse(card.doneAt);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  const hist = card.history || [];
-  for (let i = hist.length - 1; i >= 0; i--) {
-    const h = hist[i];
-    const details = (h.details || "").toLowerCase();
-    if (
-      (h.action === "moved" && details.includes('to "done"')) ||
-      (h.action === "created" && details.includes('in "done"'))
-    ) {
-      const parsed = Date.parse(h.timestamp);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-  }
-  const fallback = Date.parse(card.updatedAt);
-  return Number.isFinite(fallback) ? fallback : Date.now();
-}
-
-function shouldAutoArchiveCard(card: BoardCard, nowMs: number): boolean {
-  if (card.archived || !isDoneListName(card.list)) return false;
-  return nowMs - resolveCardDoneTimestamp(card) >= DONE_AUTO_ARCHIVE_MS;
-}
-
-async function autoArchiveDoneCardsForBoard(board: BoardData): Promise<BoardData> {
-  if (board.archived || !Array.isArray(board.cards) || board.cards.length === 0) return board;
-  const nowMs = Date.now();
-  if (!board.cards.some((c) => shouldAutoArchiveCard(c, nowMs))) return board;
-
-  const nowIso = new Date(nowMs).toISOString();
-  try {
-    return await updateBoardWithRetry(board.boardId, (current) => {
-      if (!current || current.archived) return current || board;
-      let changed = false;
-      const nextCards = current.cards.map((c) => {
-        if (!shouldAutoArchiveCard(c, nowMs)) return c;
-        changed = true;
-        return {
-          ...c,
-          archived: true,
-          autoArchived: true,
-          archivedAt: nowIso,
-          updatedAt: nowIso,
-          history: [
-            ...(c.history || []),
-            {
-              id: `hist_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-              actorId: "system",
-              actorName: "System",
-              actorRole: "admin" as const,
-              action: "archived",
-              details: `Auto-archived after ${DONE_AUTO_ARCHIVE_HOURS} hours in Done`,
-              timestamp: nowIso,
-            },
-          ],
-        };
-      });
-      return changed ? { ...current, updatedAt: nowIso, cards: nextCards } : current;
-    });
-  } catch {
-    return board;
-  }
-}
-
 export async function listAllBoards(): Promise<BoardData[]> {
   const { boards } = await getCollections();
-  const docs = await boards.find({}, { projection: { _id: 0 } }).sort({ updatedAt: -1 }).toArray();
-  return Promise.all(docs.map((b) => autoArchiveDoneCardsForBoard(b)));
+  return boards.find({}, { projection: { _id: 0 } }).sort({ updatedAt: -1 }).toArray();
 }
 
 export async function isBoardIdTaken(boardId: string): Promise<boolean> {
@@ -391,8 +314,7 @@ export async function isBoardIdTaken(boardId: string): Promise<boolean> {
 
 export async function getBoard(boardId: string): Promise<BoardData | null> {
   const { boards } = await getCollections();
-  const board = await boards.findOne({ boardId }, { projection: { _id: 0 } });
-  return board ? autoArchiveDoneCardsForBoard(board) : null;
+  return boards.findOne({ boardId }, { projection: { _id: 0 } });
 }
 
 export async function createBoard(board: BoardData): Promise<void> {
@@ -590,11 +512,10 @@ export async function listUserBoardsFull(user: {
   const or: Record<string, unknown>[] = [{ "members.userId": user.userId }];
   if (idSet.size > 0) or.push({ boardId: { $in: Array.from(idSet) } });
 
-  const docs = await boards
+  return boards
     .find({ $or: or, ...NOT_ARCHIVED }, { projection: { _id: 0 } })
     .sort({ clientName: 1 })
     .toArray();
-  return Promise.all(docs.map((b) => autoArchiveDoneCardsForBoard(b)));
 }
 
 /** Checks whether a user has access to the given boardId. */

@@ -2344,7 +2344,7 @@ export default function ClientBoardPage() {
               {/* Columns */}
               <LayoutGroup>
                 <div
-                  className="flex items-start gap-4 pb-4 md:-mx-6 md:overflow-x-auto md:px-6"
+                  className="flex items-stretch gap-4 pb-4 md:-mx-6 md:overflow-x-auto md:px-6"
                   onTouchStart={(e) => {
                     const t = e.touches[0];
                     swipeStart.current = { x: t.clientX, y: t.clientY };
@@ -2514,9 +2514,7 @@ export default function ClientBoardPage() {
                                 {columnCards.length}
                               </motion.span>
                               {isDoneCol && columnCards.length > 0 && (
-                                <span title="Done tasks auto-archive after 72 hours" className="inline-flex">
-                                  <CheckCircle2 size={16} style={{ color: theme.color }} />
-                                </span>
+                                <CheckCircle2 size={16} style={{ color: theme.color }} />
                               )}
                             </div>
                           )}
@@ -3059,17 +3057,6 @@ export default function ClientBoardPage() {
                             <span className="inline-flex items-center gap-1.5 text-[12px] font-medium tabular-nums text-[#71717A]">
                               <PriorityIcon priority={c.priority} size={13} />
                               {cardKeyMap.get(c.id)}
-                              {c.archived && (
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                    c.autoArchived
-                                      ? "bg-[#ECFDF5] text-[#047857]"
-                                      : "bg-[#F4F4F5] text-[#71717A]"
-                                  }`}
-                                >
-                                  {c.autoArchived ? "Auto-archived · 72h" : "Archived"}
-                                </span>
-                              )}
                             </span>
                             <span
                               className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11.5px] font-medium"

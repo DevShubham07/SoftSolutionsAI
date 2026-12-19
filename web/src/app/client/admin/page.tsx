@@ -1899,7 +1899,7 @@ export default function AdminPanelPage() {
                   </form>
                 )}
 
-                <div className="-mx-4 flex items-start gap-4 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6">
+                <div className="-mx-4 flex items-stretch gap-4 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6">
                   {combinedLists.map((listName, colIdx) => {
                     const colTickets = boardTickets
                       .filter((t) => t.list === listName)

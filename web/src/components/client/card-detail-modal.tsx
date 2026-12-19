@@ -75,17 +75,44 @@ function formatMinutes(total: number): string {
   return `${m}m`;
 }
 
-/** Highlights a leading "@Name" (a known person) so a reply reads as a mention. */
+const URL_REGEX = /(https?:\/\/[^\s<>]+)/g;
+
+function linkifyText(text: string): ReactNode {
+  if (!text) return text;
+  const parts = text.split(URL_REGEX);
+  if (parts.length === 1) return text;
+  return parts.map((part, i) => {
+    if (i % 2 === 0) return part;
+    const match = part.match(/^(.*?)([.,!?;:]+)?$/);
+    const url = match?.[1] || part;
+    const trailing = match?.[2] || "";
+    return (
+      <span key={i}>
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[#2563EB] underline decoration-[#93C5FD] underline-offset-2 transition-colors hover:text-[#1D4ED8]"
+        >
+          {url}
+        </a>
+        {trailing}
+      </span>
+    );
+  });
+}
+
+/** Highlights a leading "@Name" (a known person) and turns URLs into clickable links. */
 function renderBody(body: string, names: string[]): ReactNode {
   const name = names
     .filter(Boolean)
     .sort((x, y) => y.length - x.length)
     .find((n) => body.startsWith(`@${n}`));
-  if (!name) return body;
+  if (!name) return linkifyText(body);
   return (
     <>
       <span className="rounded bg-[#EFF6FF] px-1 font-medium text-[#1D4ED8]">@{name}</span>
-      {body.slice(name.length + 1)}
+      {linkifyText(body.slice(name.length + 1))}
     </>
   );
 }
@@ -214,7 +241,17 @@ export function CardDetailPanel({
   const history = card.history || [];
   const worklogs = card.worklogs || [];
   const statusTheme = listTheme(list);
-  const assignee = assignableUsers.find((u) => u.id === assigneeId);
+  const assignee =
+    assignableUsers.find((u) => u.id === assigneeId) ||
+    (card.assignee && card.assignee.userId === assigneeId
+      ? {
+          id: card.assignee.userId,
+          name: card.assignee.name,
+          email: "",
+          role: card.assignee.role,
+          boardId: null,
+        }
+      : undefined);
 
   const isDirty =
     title.trim() !== card.title ||
@@ -1007,28 +1044,44 @@ export function CardDetailPanel({
               )}
               <DetailRow label="Assignee">
                 <div
-                  className="relative"
+                  className="group/assignee relative"
                   title={
                     assignee ? `${assignee.name} (${roleLabel(assignee.role)})` : "Unassigned"
                   }
                 >
-                  <span className="pointer-events-none absolute top-1/2 left-2 z-10 -translate-y-1/2">
+                  <div
+                    className={`flex min-h-[34px] items-center gap-2 rounded-md px-2 py-1 text-[13px] transition-colors duration-150 ${
+                      isLockedForClient ? "opacity-60" : "group-hover/assignee:bg-[#F4F4F5]"
+                    }`}
+                  >
                     {assignee ? (
                       <Avatar name={assignee.name} size={22} />
                     ) : (
-                      <span className="flex h-[22px] w-[22px] items-center justify-center rounded-full border border-dashed border-[#C4C9D2] text-[#A1A1AA]">
+                      <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border border-dashed border-[#C4C9D2] text-[#A1A1AA]">
                         <UserIcon size={11} />
                       </span>
                     )}
-                  </span>
+                    <span className={`min-w-0 flex-1 truncate ${assignee ? "text-[#27272A]" : "text-[#A1A1AA]"}`}>
+                      {assignee ? assignee.name : "Unassigned"}
+                    </span>
+                    {assignee && (
+                      <span className="shrink-0 text-[11px] text-[#A1A1AA]">{roleLabel(assignee.role)}</span>
+                    )}
+                    <ChevronDown size={13} className="shrink-0 text-[#A1A1AA]" />
+                  </div>
                   <select
                     value={assigneeId}
                     disabled={isLockedForClient}
                     onChange={(e) => setAssigneeId(e.target.value)}
                     aria-label="Assignee"
-                    className={`${fieldClass} cursor-pointer pl-9 text-transparent [&_option]:text-[#18181B] [&_optgroup]:text-[#71717A]`}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed [&_option]:text-[#18181B] [&_optgroup]:text-[#71717A]"
                   >
                     <option value="">Unassigned</option>
+                    {assignee && !assignableUsers.some((u) => u.id === assignee.id) && (
+                      <option value={assignee.id}>
+                        {assignee.name} ({roleLabel(assignee.role)})
+                      </option>
+                    )}
                     {groupByRole(assignableUsers).map((g) => (
                       <optgroup key={g.role} label={g.label}>
                         {g.people.map((u) => (
@@ -1039,18 +1092,6 @@ export function CardDetailPanel({
                       </optgroup>
                     ))}
                   </select>
-                  {/* Visible label: the native select can't ellipsize, so long names were clipped under the arrow. */}
-                  <span
-                    aria-hidden
-                    className={`pointer-events-none absolute inset-y-0 right-7 left-9 flex items-center text-[13px] ${
-                      assignee ? "text-[#27272A]" : "text-[#A1A1AA]"
-                    } ${isLockedForClient ? "opacity-60" : ""}`}
-                  >
-                    <span className="truncate">{assignee ? assignee.name : "Unassigned"}</span>
-                    {assignee && (
-                      <span className="ml-1.5 shrink-0 text-[11px] text-[#A1A1AA]">{roleLabel(assignee.role)}</span>
-                    )}
-                  </span>
                 </div>
               </DetailRow>
 

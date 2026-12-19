@@ -7,7 +7,6 @@ import {
   StoredUser,
   findUserByApiTokenHash,
   getBoard,
-  isDoneListName,
   listUserBoards,
   listUserBoardsFull,
   updateBoardWithRetry,
@@ -290,7 +289,6 @@ async function executeTool(
         assignee: null,
         clientEditable: true,
         archived: false,
-        doneAt: isDoneListName(targetList) ? now : null,
         createdBy: user.name,
         createdById: user.id,
         createdByRole: user.role,
@@ -354,8 +352,6 @@ async function executeTool(
         const updated: BoardCard = {
           ...c,
           list: resolvedList,
-          doneAt: isDoneListName(resolvedList) ? now : isDoneListName(c.list) ? null : c.doneAt,
-          autoArchived: false,
           updatedAt: now,
           history: [
             ...(c.history || []),
