@@ -2106,7 +2106,7 @@ export default function AdminPanelPage() {
                           )}
                         </AnimatePresence>
 
-                        <div className="flex min-h-[72px] flex-1 flex-col gap-2 px-2 pb-1">
+                        <div className="flex min-h-[72px] flex-col gap-2 px-2 pb-1">
                           <AnimatePresence initial={false}>
                             {colTickets.map((t, idx) => (
                               <BoardCardTile

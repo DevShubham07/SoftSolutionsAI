@@ -2588,7 +2588,7 @@ export default function ClientBoardPage() {
                         </AnimatePresence>
 
                         {/* Cards */}
-                        <div className="flex min-h-[72px] flex-1 flex-col gap-2.5 pb-1 md:gap-2 md:px-2">
+                        <div className="flex min-h-[72px] flex-col gap-2.5 pb-1 md:gap-2 md:px-2">
                           <AnimatePresence initial={false}>
                             {columnCards.map((card, cardIdx) => (
                               <BoardCardTile
@@ -2661,7 +2661,7 @@ export default function ClientBoardPage() {
                             <motion.div
                               initial={{ opacity: 0 }}
                               animate={{ opacity: 1 }}
-                              className="flex flex-1 flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#E4E4E7] px-3 py-6 text-center"
+                              className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#E4E4E7] px-3 py-6 text-center"
                             >
                               <Inbox size={22} className="text-[#B3B9C4]" />
                               <p className="mt-1.5 text-sm text-[#71717A]">
