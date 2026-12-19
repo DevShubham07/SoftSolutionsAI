@@ -9,7 +9,9 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 export function ClientShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isWorkspace =
-    pathname?.startsWith("/client/board") || pathname?.startsWith("/client/admin");
+    pathname?.startsWith("/client/board") ||
+    pathname?.startsWith("/client/admin") ||
+    pathname?.startsWith("/client/profile");
 
   return (
     <div

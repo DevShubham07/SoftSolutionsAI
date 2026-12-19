@@ -1165,13 +1165,17 @@ export default function ClientBoardPage() {
             }}
           />
 
-          <div className="ml-1 hidden items-center gap-2.5 border-l border-[#E4E4E7] pl-3 md:flex">
+          <Link
+            href="/client/profile"
+            title="View & edit profile"
+            className="ml-1 hidden items-center gap-2.5 rounded-xl border-l border-[#E4E4E7] py-1 pr-2 pl-3 transition hover:bg-[#F4F4F5] md:flex"
+          >
             <Avatar name={user.name} size={34} className="ring-2 ring-white shadow-sm" />
             <div className="leading-tight">
               <p className="max-w-36 truncate text-sm font-semibold text-[#09090B]">{user.name}</p>
               <p className="text-xs text-[#71717A]">{roleLabel}</p>
             </div>
-          </div>
+          </Link>
 
           <button
             type="button"
