@@ -9,6 +9,7 @@ import {
   insertInAppNotifications,
   listNotificationUsers,
 } from "@/lib/client-storage";
+import { isSmtpConfigured, sendEmail } from "@/lib/mailer";
 
 /**
  * Board notifications: always stored in the in-app feed (the bell), and also
@@ -33,7 +34,7 @@ export type NotifyEvent =
   | { kind: "created" }
   | { kind: "assigned" }
   | { kind: "moved"; from: string; to: string }
-  | { kind: "comment"; comment: CardComment; parentAuthorId?: string | null };
+  | { kind: "comment"; comment: CardComment; parentAuthorId?: string | null; mentionedUserIds?: string[] };
 
 export interface NotifyInput {
   event: NotifyEvent;
@@ -146,10 +147,13 @@ function render(input: NotifyInput, recipient: StoredUser): Rendered {
       };
     case "comment": {
       const isReplyToYou = event.parentAuthorId === recipient.id;
+      const isMentioned = event.mentionedUserIds?.includes(recipient.id);
       return {
         headline: isReplyToYou
           ? `${actor.name} replied to your comment`
-          : `${actor.name} ${event.comment.parentId ? "replied in a thread" : "commented"}`,
+          : isMentioned
+            ? `${actor.name} mentioned you`
+            : `${actor.name} ${event.comment.parentId ? "replied in a thread" : "commented"}`,
         quote: truncate(event.comment.body, 600),
       };
     }
@@ -165,6 +169,46 @@ function telegramHtml(input: NotifyInput, r: Rendered): string {
   ];
   if (r.quote) lines.push("", `<blockquote>${escapeHtml(r.quote)}</blockquote>`);
   return lines.join("\n");
+}
+
+function emailSubject(input: NotifyInput, r: Rendered): string {
+  const key = issueKey(input.board, input.card.id);
+  return `[${key}] ${r.headline} — ${truncate(input.card.title, 70)}`;
+}
+
+function emailText(input: NotifyInput, r: Rendered, url: string): string {
+  const key = issueKey(input.board, input.card.id);
+  const parts = [
+    r.headline,
+    `${key} · ${input.card.title}`,
+    `Board: ${input.board.clientName} · Status: ${input.card.list}`,
+  ];
+  if (r.quote) parts.push("", `"${r.quote}"`);
+  parts.push("", `Open issue: ${url}`);
+  return parts.join("\n");
+}
+
+function emailHtml(input: NotifyInput, r: Rendered, url: string): string {
+  const key = issueKey(input.board, input.card.id);
+  const quoteBlock = r.quote
+    ? `<blockquote style="margin:14px 0;padding:10px 14px;border-left:3px solid #E4E4E7;background:#FAFAFA;color:#3F3F46;font-size:13px;line-height:1.5;border-radius:0 8px 8px 0;">${escapeHtml(r.quote).replace(/\n/g, "<br/>")}</blockquote>`
+    : "";
+  return `
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#F4F4F5;padding:24px;">
+      <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E4E4E7;border-radius:12px;padding:24px;">
+        <p style="margin:0 0 6px;font-size:12px;font-weight:600;color:#71717A;text-transform:uppercase;letter-spacing:0.05em;">SoftSolutionsAI</p>
+        <h2 style="margin:0 0 8px;font-size:17px;font-weight:600;color:#09090B;">${escapeHtml(r.headline)}</h2>
+        <p style="margin:0 0 4px;font-size:14px;font-weight:500;color:#18181B;">
+          <span style="font-family:monospace;color:#71717A;">${escapeHtml(key)}</span> &middot; ${escapeHtml(input.card.title)}
+        </p>
+        <p style="margin:0;font-size:12px;color:#71717A;">${escapeHtml(input.board.clientName)} &middot; ${escapeHtml(input.card.list)}</p>
+        ${quoteBlock}
+        <div style="margin-top:20px;">
+          <a href="${escapeHtml(url)}" style="display:inline-block;background:#18181B;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;padding:10px 16px;border-radius:8px;">Open issue</a>
+        </div>
+      </div>
+    </div>
+  `.trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -197,6 +241,7 @@ function recipientIds(input: NotifyInput): { ids: Set<string>; includeAdmins: bo
       add(card.assignee?.userId);
       add(creatorId(card));
       add(event.parentAuthorId);
+      for (const id of event.mentionedUserIds || []) add(id);
       for (const c of card.comments || []) add(c.authorId);
       return { ids, includeAdmins: clientActor && !card.assignee };
   }
@@ -251,6 +296,16 @@ export async function notifyBoardEvent(input: NotifyInput): Promise<void> {
       });
       if (prefs.telegram && isTelegramConfigured() && user.telegramChatId) {
         jobs.push(sendTelegram(user.telegramChatId, telegramHtml(input, rendered), { text: "Open issue", url }));
+      }
+      if (prefs.email !== false && isSmtpConfigured() && user.email) {
+        jobs.push(
+          sendEmail({
+            to: user.email,
+            subject: emailSubject(input, rendered),
+            text: emailText(input, rendered, url),
+            html: emailHtml(input, rendered, url),
+          })
+        );
       }
     }
 

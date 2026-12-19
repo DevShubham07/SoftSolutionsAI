@@ -11,7 +11,8 @@ Step-by-step setup guide for deploying **SoftSolutionsAI** (`web/`) to productio
 - [ ] **Environment Variables** added in Vercel (Required + optional notifications)
 - [ ] **First Admin Account** promoted in MongoDB (`users` collection → `role: "admin"`)
 - [ ] **Telegram Production Bot** created via `@BotFather` & webhook registered
-- [ ] **Post-Deploy Verification** completed (Login, Board/Admin Console, Telegram **Send test**)
+- [ ] **Email (SMTP)** configured in Vercel (optional — Resend, Brevo, Zoho, or Gmail App Password)
+- [ ] **Post-Deploy Verification** completed (Login, Board/Admin Console, Telegram & Email **Send test**)
 
 ---
 
@@ -43,6 +44,12 @@ All users, boards, tasks, comments, and audit history are stored in MongoDB (`us
 | `TELEGRAM_BOT_TOKEN` | Optional | Bot token from `@BotFather` |
 | `TELEGRAM_BOT_USERNAME` | Optional | Bot username without `@` (e.g. `SoftSolutionAibot`) |
 | `TELEGRAM_WEBHOOK_SECRET` | Optional* | Random secret verifying Telegram webhook requests (*required if Telegram is enabled) |
+| `SMTP_HOST` | Optional | SMTP server host (e.g. `smtp.resend.com`, `smtp.gmail.com`, or `smtp.ethereal.email`) |
+| `SMTP_PORT` | Optional | SMTP port (`587` for STARTTLS, `465` for SSL/TLS; defaults to `587`) |
+| `SMTP_USER` | Optional | SMTP username / login email |
+| `SMTP_PASS` | Optional | SMTP password or API key / app password |
+| `SMTP_FROM` | Optional | Sender header (e.g. `"SoftSolutionsAI <no-reply@softsolutionsai.com>"`) |
+| `SMTP_SECURE` | Optional | `"true"` or `"false"` (auto-detected as `true` when `SMTP_PORT=465`) |
 
 Generate `AUTH_SECRET` and `TELEGRAM_WEBHOOK_SECRET` locally with:
 
@@ -92,7 +99,33 @@ Telegram cannot send webhooks directly to `localhost`. To test locally:
 
 ---
 
-## 5. Post-Deploy Verification
+## 5. Email (SMTP) Setup (Optional)
+
+Board notifications (issue created by a client, assigned, status moved, comments, replies, and `@mentions`) can also be delivered by email whenever `SMTP_HOST`, `SMTP_USER`, and `SMTP_PASS` are configured. If omitted, email delivery is skipped silently while in-app and Telegram notifications continue to work.
+
+### Option A: Production Email
+1. Choose an SMTP provider:
+   - **Resend:** `SMTP_HOST=smtp.resend.com`, `SMTP_PORT=587`, `SMTP_USER=resend`, `SMTP_PASS=<RESEND_API_KEY>`
+   - **Brevo:** `SMTP_HOST=smtp-relay.brevo.com`, `SMTP_PORT=587`, `SMTP_USER=<BREVO_LOGIN>`, `SMTP_PASS=<SMTP_KEY>`
+   - **Gmail (App Password):** Enable 2-Step Verification → create an App Password → `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=<GMAIL>`, `SMTP_PASS=<16_CHAR_APP_PASSWORD>`
+2. Add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` to **Vercel → Project Settings → Environment Variables** (or `web/.env.local` for local dev), then redeploy / restart `npm run dev`.
+
+### Option B: Local Testing (Ethereal Email — no real emails sent)
+1. Go to https://ethereal.email/create (one click, no signup) to generate a temporary SMTP account.
+2. Put those credentials into `web/.env.local` and restart `npm run dev`:
+   ```env
+   SMTP_HOST=smtp.ethereal.email
+   SMTP_PORT=587
+   SMTP_USER=<ethereal_username>
+   SMTP_PASS=<ethereal_password>
+   SMTP_FROM="SoftSolutionsAI <ethereal_username>"
+   ```
+3. Click your name in the top-right corner (**Profile** → `/client/profile`) or the **Bell** icon → click **Send test**.
+4. Ethereal catches every outgoing email safely—click **Open Ethereal email preview** in the UI banner (or check **Messages** on Ethereal) to inspect the rendered email. Users can also pause/resume email notifications anytime from their **Profile** or the **Bell** menu.
+
+---
+
+## 6. Post-Deploy Verification
 
 1. **Auth & Persistence:** Sign up / sign in at `/client`, create a task, refresh the page, and confirm data persists in MongoDB.
 2. **Admin Console:** Sign in as Admin at `/client/admin` and verify **Dashboard**, **All boards**, **Clients**, **All issues**, and **Team & access**.
@@ -103,7 +136,7 @@ Telegram cannot send webhooks directly to `localhost`. To test locally:
 
 ---
 
-## 6. Claude MCP Integration (Optional)
+## 7. Claude MCP Integration (Optional)
 
 The app exposes a built-in Remote MCP endpoint at **`https://your-domain.com/api/mcp`** (`POST` JSON-RPC 2.0) with tools to list boards, read tasks/comments, create tasks, move task statuses, and post comments.
 
@@ -111,7 +144,7 @@ The app exposes a built-in Remote MCP endpoint at **`https://your-domain.com/api
 2. Click **Generate token** to create a personal API token (stored as a SHA-256 hash in MongoDB `api_tokens`).
 3. Copy either the **Claude Code** command or the **Claude Desktop** JSON snippet shown in the modal.
 
-## 7. Security & Handover Notes
+## 8. Security & Handover Notes
 
 - Never commit `web/.env.local` (already ignored by `.gitignore`).
 - Before final handover, rotate any test credentials (`MONGODB_URI` password, `AUTH_SECRET`, and test `TELEGRAM_BOT_TOKEN`) and use a dedicated production bot in Vercel.

@@ -19,7 +19,9 @@ export function SiteHeader() {
   const [userRole, setUserRole] = useState<"admin" | "member" | "client" | null>(null);
 
   const isWorkspace =
-    pathname?.startsWith("/client/board") || pathname?.startsWith("/client/admin");
+    pathname?.startsWith("/client/board") ||
+    pathname?.startsWith("/client/admin") ||
+    pathname?.startsWith("/client/profile");
 
   useEffect(() => {
     let active = true;

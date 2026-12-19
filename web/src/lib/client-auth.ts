@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { getUserById } from "@/lib/client-storage";
 
 export const COOKIE_NAME = "ss_client_session";
-export const SESSION_TTL_SEC = 24 * 60 * 60; // 24 hours
+export const SESSION_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
 
 export interface SessionUser {
   userId: string;

@@ -1,27 +1,53 @@
-import { TwoTone } from "@/components/ui/type";
+"use client";
+
+import { motion, useScroll, useTransform } from "motion/react";
 import { STOPS } from "@/components/sections/voyage/data";
 
-const clients = STOPS.filter((s) => s.kind === "client").length;
+const EASE = [0.16, 1, 0.3, 1] as const;
+const WORD = "Work";
 
-/** S1: the /samples h1. Counts come from the voyage data, so they can't drift. */
+/**
+ * S1: the /samples h1. After the preloader wipes away, the letters rise in leaning back and straighten as they land;
+ * the count and a ↘ arrow follow. On scroll the title drifts down and shrinks, so the cards slide up over it.
+ */
 export function SamplesHero() {
+  const { scrollY } = useScroll();
+  const y = useTransform(scrollY, [0, 700], [0, 220]);
+  const scale = useTransform(scrollY, [0, 700], [1, 0.88]);
+  const fade = useTransform(scrollY, [0, 500], [1, 0.25]);
+
+  const state = "shown";
   return (
-    <section className="shell pt-32 pb-14 md:pt-44 md:pb-24">
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-end lg:gap-16">
-        <TwoTone as="h1" size="display" first="Sites we've shipped." second="Open any of them right here." />
-        <div>
-          <p className="t-body max-w-[42ch] text-graphite">
-            Uptownie, DhanBoost and Swashaa run live for their businesses, plus six more we built in-house. Every stop is a
-            real site.
-          </p>
-          {/* Gap-separated, not "·"-separated, so a wrap never starts a line with a dot. */}
-          <p className="t-eyebrow mt-6 flex flex-wrap gap-x-5 gap-y-1 text-mute">
-            <span className="text-ink">{STOPS.length} live sites</span>
-            <span>{clients} for clients</span>
-            <span>{STOPS.length - clients} in-house</span>
-          </p>
-        </div>
-      </div>
+    <section className="flex min-h-[calc(100svh-5rem)] w-full flex-col justify-center px-6 pt-24 pb-12 md:px-12 lg:px-16">
+      <motion.div style={{ y, scale, opacity: fade }} className="relative w-fit origin-bottom-left">
+        <h1 className="flex text-[clamp(6.5rem,27vw,26rem)] leading-[0.82] font-medium tracking-[-0.07em] text-ink">
+          <span className="sr-only">Our work</span>
+          {[...WORD].map((ch, i) => (
+            <span key={i} aria-hidden className="block overflow-hidden pb-[0.06em]">
+              <motion.span
+                className="block origin-bottom-left"
+                initial="hidden"
+                animate={state}
+                variants={{ hidden: { y: "105%", skewY: 12, rotate: 4 }, shown: { y: "0%", skewY: 0, rotate: 0 } }}
+                transition={{ duration: 1.3, ease: EASE, delay: 0.05 + i * 0.07 }}
+              >
+                {ch}
+              </motion.span>
+            </span>
+          ))}
+        </h1>
+        <motion.span
+          aria-hidden
+          initial="hidden"
+          animate={state}
+          variants={{ hidden: { opacity: 0, y: 12 }, shown: { opacity: 1, y: 0 } }}
+          transition={{ duration: 0.8, ease: EASE, delay: 0.5 }}
+          className="absolute top-[0.6em] -right-[1.6em] flex flex-col items-center gap-[0.6em] font-mono text-[clamp(1rem,3vw,2.5rem)] leading-none text-mute"
+        >
+          {String(STOPS.length).padStart(2, "0")}
+          <span className="text-[1.3em] text-ink">↘</span>
+        </motion.span>
+      </motion.div>
     </section>
   );
 }

@@ -309,7 +309,7 @@ export function BoardCardTile({
           }
         }}
         aria-label={`${cardKey}: ${card.title}`}
-        className={`group/card relative cursor-pointer rounded-lg border border-[#E4E4E7] bg-white p-3.5 text-left transition-[border-color,box-shadow] duration-150 hover:border-[#A1A1AA] hover:shadow-xs focus-visible:border-[#18181B] focus-visible:outline-none active:cursor-grabbing ${
+        className={`group/card relative min-w-0 overflow-hidden cursor-pointer rounded-lg border border-[#E4E4E7] bg-white p-3.5 text-left transition-[border-color,box-shadow] duration-150 hover:border-[#A1A1AA] hover:shadow-xs focus-visible:border-[#18181B] focus-visible:outline-none active:cursor-grabbing ${
           card.archived ? "opacity-60" : ""
         }`}
       >
@@ -318,9 +318,9 @@ export function BoardCardTile({
             {projectName}
           </span>
         )}
-        <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start justify-between gap-2">
           <p
-            className={`text-[13.5px] font-medium leading-snug ${
+            className={`min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[13.5px] font-medium leading-snug ${
               isDone ? "text-[#52525B]" : "text-[#09090B]"
             }`}
           >
@@ -337,7 +337,7 @@ export function BoardCardTile({
         </div>
 
         {card.description && (
-          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#71717A]">
+          <p className="mt-1 line-clamp-2 break-words [overflow-wrap:anywhere] text-xs leading-relaxed text-[#71717A]">
             {descriptionPlainText(card.description)}
           </p>
         )}

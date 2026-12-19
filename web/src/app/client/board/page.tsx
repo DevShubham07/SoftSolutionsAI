@@ -47,6 +47,7 @@ import {
   useState,
 } from "react";
 import { CardDetailPanel } from "@/components/client/card-detail-modal";
+import { QuickMoveDock } from "@/components/client/quick-move-dock";
 import {
   Avatar,
   BoardCardTile,
@@ -174,6 +175,17 @@ export default function ClientBoardPage() {
     };
   }, [mobileNavOpen]);
   const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!data?.user?.role) return;
+    const prefix =
+      data.user.role === "admin"
+        ? "Admin Dashboard"
+        : data.user.role === "member"
+          ? "Team Dashboard"
+          : "Client Dashboard";
+    document.title = `${prefix} — SoftSolutionsAI`;
+  }, [data?.user?.role]);
 
   const [boardActivityTab, setBoardActivityTab] = useState<ActivityTab>("all");
   const [boardActivityNewest, setBoardActivityNewest] = useState(true);
@@ -1153,13 +1165,17 @@ export default function ClientBoardPage() {
             }}
           />
 
-          <div className="ml-1 hidden items-center gap-2.5 border-l border-[#E4E4E7] pl-3 md:flex">
+          <Link
+            href="/client/profile"
+            title="View & edit profile"
+            className="ml-1 hidden items-center gap-2.5 rounded-xl border-l border-[#E4E4E7] py-1 pr-2 pl-3 transition hover:bg-[#F4F4F5] md:flex"
+          >
             <Avatar name={user.name} size={34} className="ring-2 ring-white shadow-sm" />
             <div className="leading-tight">
               <p className="max-w-36 truncate text-sm font-semibold text-[#09090B]">{user.name}</p>
               <p className="text-xs text-[#71717A]">{roleLabel}</p>
             </div>
-          </div>
+          </Link>
 
           <button
             type="button"
@@ -2332,7 +2348,7 @@ export default function ClientBoardPage() {
               {/* Columns */}
               <LayoutGroup>
                 <div
-                  className="flex items-start gap-4 pb-4 md:-mx-6 md:overflow-x-auto md:px-6"
+                  className="flex items-stretch gap-4 pb-4 md:-mx-6 md:overflow-x-auto md:px-6"
                   onTouchStart={(e) => {
                     const t = e.touches[0];
                     swipeStart.current = { x: t.clientX, y: t.clientY };
@@ -2427,8 +2443,16 @@ export default function ClientBoardPage() {
                         } group/col w-full min-w-0 shrink-0 flex-col rounded-xl transition-[background-color,box-shadow] duration-200 md:w-[300px] md:[background:var(--col-bg)] xl:w-auto xl:min-w-[240px] xl:flex-1`}
                         style={
                           {
-                            "--col-bg": isDropTarget ? theme.soft : UI.column,
-                            boxShadow: isDropTarget ? `0 0 0 2px ${theme.color}` : undefined,
+                            "--col-bg": isDropTarget
+                              ? theme.soft
+                              : dragCardId && draggedIdx < 0
+                                ? `${theme.soft}80`
+                                : UI.column,
+                            boxShadow: isDropTarget
+                              ? `0 0 0 2px ${theme.color}`
+                              : dragCardId && draggedIdx < 0
+                                ? `0 0 0 1.5px ${theme.color}55`
+                                : undefined,
                           } as CSSProperties
                         }
                       >
@@ -2568,7 +2592,7 @@ export default function ClientBoardPage() {
                         </AnimatePresence>
 
                         {/* Cards */}
-                        <div className="flex min-h-[72px] flex-1 flex-col gap-2.5 pb-1 md:gap-2 md:px-2">
+                        <div className="flex min-h-[72px] flex-col gap-2.5 pb-1 md:gap-2 md:px-2">
                           <AnimatePresence initial={false}>
                             {columnCards.map((card, cardIdx) => (
                               <BoardCardTile
@@ -2641,7 +2665,7 @@ export default function ClientBoardPage() {
                             <motion.div
                               initial={{ opacity: 0 }}
                               animate={{ opacity: 1 }}
-                              className="flex flex-1 flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#E4E4E7] px-3 py-6 text-center"
+                              className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#E4E4E7] px-3 py-6 text-center"
                             >
                               <Inbox size={22} className="text-[#B3B9C4]" />
                               <p className="mt-1.5 text-sm text-[#71717A]">
@@ -2739,6 +2763,25 @@ export default function ClientBoardPage() {
 
                 </div>
               </LayoutGroup>
+
+              <QuickMoveDock
+                active={Boolean(dragCardId)}
+                lists={lists}
+                currentList={
+                  dragCardId
+                    ? scopeCards.find((c) => c.id === dragCardId)?.list ?? null
+                    : null
+                }
+                getTheme={listTheme}
+                onMoveTo={(targetList) => {
+                  if (!dragCardId) return;
+                  const cardId = dragCardId;
+                  handleDragEnd();
+                  if (!canMoveTo(cardId, targetList)) return;
+                  optimisticMoveCard(cardId, targetList);
+                  void mutateCard({ action: "move", cardId, list: targetList });
+                }}
+              />
 
               {/* ===================== DASHBOARD BELOW BOARD ===================== */}
               <button

@@ -8,6 +8,7 @@ import {
   updateUserFields,
 } from "@/lib/client-storage";
 import { escapeHtml, isTelegramConfigured, sendTelegram, telegramBotUsername } from "@/lib/notify";
+import { isSmtpConfigured, sendEmail } from "@/lib/mailer";
 
 const LINK_TTL_MS = 15 * 60 * 1000;
 
@@ -22,7 +23,9 @@ async function loadSettings(userId: string) {
     },
     channels: {
       telegram: isTelegramConfigured(),
+      email: isSmtpConfigured(),
     },
+    emailAddress: user.email,
   };
 }
 
@@ -42,6 +45,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       action?: string;
       telegram?: boolean;
+      email?: boolean;
     };
     const user = await getUserById(session.userId);
     if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 });
@@ -52,6 +56,7 @@ export async function POST(request: Request) {
         await updateUserFields(user.id, {
           notifications: {
             telegram: typeof body.telegram === "boolean" ? body.telegram : prefs.telegram,
+            email: typeof body.email === "boolean" ? body.email : prefs.email,
           },
         });
         return NextResponse.json(await loadSettings(user.id));
@@ -112,7 +117,25 @@ export async function POST(request: Request) {
             failed.push("telegram");
           }
         }
-        return NextResponse.json({ sent, failed });
+        let emailPreviewUrl: string | null = null;
+        let emailError: string | null = null;
+        if (isSmtpConfigured() && prefs.email !== false && user.email) {
+          try {
+            const res = await sendEmail({
+              to: user.email,
+              subject: "SoftSolutionsAI — Test Email Notification",
+              text: `Hi ${user.name},\n\nYour email notifications for SoftSolutionsAI are working!`,
+              html: `<p>Hi <strong>${escapeHtml(user.name)}</strong>,</p><p>Your email notifications for <strong>SoftSolutionsAI</strong> are working!</p>`,
+            });
+            sent.push("email");
+            emailPreviewUrl = res.previewUrl;
+          } catch (err) {
+            emailError = err instanceof Error ? err.message : "Email send failed";
+            console.error("Test email failed:", err);
+            failed.push("email");
+          }
+        }
+        return NextResponse.json({ sent, failed, emailPreviewUrl, emailError });
       }
 
       default:

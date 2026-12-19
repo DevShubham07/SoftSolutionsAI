@@ -176,6 +176,15 @@ async function handleCardMutation(request: Request) {
         return NextResponse.json({ error: "cardId and comment body are required" }, { status: 400 });
       }
 
+      const assignable = await listAssignableUsers(targetBoardId).catch(() => []);
+      const lowerBody = commentBody.toLowerCase();
+      const mentionedUserIds = assignable
+        .filter((u) => {
+          const needle = `@${u.name.trim().toLowerCase()}`;
+          return needle.length > 1 && lowerBody.includes(needle);
+        })
+        .map((u) => u.id);
+
       let commentEvent: NotifyEvent | null = null;
       const savedBoard = await updateBoardWithRetry(targetBoardId, (board) => {
         if (!board) {
@@ -217,7 +226,12 @@ async function handleCardMutation(request: Request) {
         const answered = requestedParentId
           ? (card.comments || []).find((c) => c.id === requestedParentId)
           : undefined;
-        commentEvent = { kind: "comment", comment: newComment, parentAuthorId: answered?.authorId ?? null };
+        commentEvent = {
+          kind: "comment",
+          comment: newComment,
+          parentAuthorId: answered?.authorId ?? null,
+          mentionedUserIds,
+        };
         const updatedCard: BoardCard = {
           ...card,
           updatedAt: now,
