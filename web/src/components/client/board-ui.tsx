@@ -171,6 +171,39 @@ export function localYmd(date: Date = new Date()): string {
   return `${date.getFullYear()}-${m}-${d}`;
 }
 
+export function addDaysYmd(days: number, base: Date = new Date()): string {
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
+  return localYmd(d);
+}
+
+export function nextMondayYmd(base: Date = new Date()): string {
+  const day = base.getDay(); // 0 = Sun, 1 = Mon
+  const daysUntil = day === 1 ? 7 : (8 - day) % 7;
+  return addDaysYmd(daysUntil, base);
+}
+
+export function defaultDueForPriority(priority: "Low" | "Medium" | "High" | "Urgent"): string {
+  switch (priority) {
+    case "Urgent":
+      return addDaysYmd(1);
+    case "High":
+      return addDaysYmd(3);
+    case "Medium":
+      return addDaysYmd(7);
+    case "Low":
+      return "";
+  }
+}
+
+export function dueQuickPicks(): { label: string; value: string }[] {
+  return [
+    { label: "Today", value: addDaysYmd(0) },
+    { label: "Tomorrow", value: addDaysYmd(1) },
+    { label: "+3 days", value: addDaysYmd(3) },
+    { label: "Next Mon", value: nextMondayYmd() },
+  ];
+}
+
 export function dueState(dueDate: string | null, today: string, isDone: boolean) {
   if (!dueDate) return "none" as const;
   if (isDone) return "done" as const;
