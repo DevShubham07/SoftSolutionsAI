@@ -92,7 +92,7 @@ const ALL: Stop[] = [
     url: "https://dinevibes.in/",
     embed: "https://dinevibes.in/",
     viewer: "/samples/dinevibes.html",
-    poster: { src: "/samples/previews/dinevibes.jpg", alt: "The DineVibe Studio marketing site homepage" },
+    poster: { src: "/samples/previews/dinevibes-v2.jpg", alt: "The DineVibe Studio marketing site homepage" },
   },
   {
     slug: "eschool365",
