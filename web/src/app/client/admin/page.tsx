@@ -33,6 +33,7 @@ import {
   Timer,
   User as UserIcon,
   UserPlus,
+  UserX,
   Trash2,
   TriangleAlert,
   X,
@@ -70,6 +71,8 @@ import {
   SidebarHeading,
   StatCard,
   avatarColor,
+  defaultDueForPriority,
+  dueQuickPicks,
   initials,
   listTheme,
   localYmd,
@@ -97,6 +100,7 @@ interface CreateDraft {
   assigneeId: string;
   priority: Priority;
   dueDate: string;
+  dueTouched?: boolean;
   dueLabel: string;
   clientEditable: boolean;
 }
@@ -294,6 +298,7 @@ export default function AdminPanelPage() {
   const [showArchived, setShowArchived] = useState(false);
 
   const [kanbanBoardFilter, setKanbanBoardFilter] = useState<string>("all");
+  const [quickFilter, setQuickFilter] = useState<"all" | "mine" | "unassigned" | "overdue">("all");
 
   useEffect(() => {
     document.title = "Admin Dashboard — SoftSolutionsAI";
@@ -521,9 +526,10 @@ export default function AdminPanelPage() {
       list: lists.includes(list) ? list : lists[0] || list,
       title,
       description: "",
-      assigneeId: "",
+      assigneeId: data?.user?.id || "",
       priority: "Medium",
-      dueDate: "",
+      dueDate: defaultDueForPriority("Medium"),
+      dueTouched: false,
       dueLabel: "",
       clientEditable,
     });
@@ -1746,7 +1752,7 @@ export default function AdminPanelPage() {
           {/* =========================== ALL ISSUES (BOARD + LIST) =========================== */}
           {activeTab === "tasks" && issuesView === "board" && (() => {
             const combinedLists = Array.from(new Set(data.boards.flatMap((b) => b.lists)));
-            const boardTickets = data.tickets.filter(
+            const boardScopeTickets = data.tickets.filter(
               (t) =>
                 (kanbanBoardFilter === "all" || t.boardId === kanbanBoardFilter) &&
                 (showArchived ? true : !t.archived) &&
@@ -1755,6 +1761,20 @@ export default function AdminPanelPage() {
                     .toLowerCase()
                     .includes(q))
             );
+            const quickCounts = {
+              all: boardScopeTickets.length,
+              mine: boardScopeTickets.filter((t) => t.assignee?.userId === data.user.id).length,
+              unassigned: boardScopeTickets.filter((t) => !t.assignee).length,
+              overdue: boardScopeTickets.filter(
+                (t) => Boolean(t.dueDate && t.dueDate < today && !isDoneList(t.list))
+              ).length,
+            };
+            const boardTickets = boardScopeTickets.filter((t) => {
+              if (quickFilter === "mine") return t.assignee?.userId === data.user.id;
+              if (quickFilter === "unassigned") return !t.assignee;
+              if (quickFilter === "overdue") return Boolean(t.dueDate && t.dueDate < today && !isDoneList(t.list));
+              return true;
+            });
             const defaultCreateBoard =
               (kanbanBoardFilter !== "all" ? kanbanBoardFilter : createBoardId) ||
               data.boards[0]?.boardId ||
@@ -1855,6 +1875,59 @@ export default function AdminPanelPage() {
                       {showArchived ? "Hide archived" : "Show archived"}
                     </button>
                   </div>
+                </div>
+
+                {/* Quick filter pills */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: "all", label: "All", icon: <Layers size={14} />, tone: "" },
+                      { id: "mine", label: "Assigned to me", icon: <UserIcon size={14} />, tone: "" },
+                      { id: "unassigned", label: "Unassigned", icon: <UserX size={14} />, tone: "" },
+                      { id: "overdue", label: "Overdue", icon: <AlarmClock size={14} />, tone: "#DC2626" },
+                    ] as const
+                  ).map((f) => {
+                    const on = quickFilter === f.id;
+                    const n = quickCounts[f.id];
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setQuickFilter(on && f.id !== "all" ? "all" : f.id)}
+                        className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-all duration-150 active:scale-[0.97] ${
+                          on
+                            ? "border-[#18181B] bg-[#18181B] text-white shadow-xs"
+                            : "border-[#E4E4E7] bg-white text-[#52525B] hover:border-[#D4D4D8] hover:bg-[#FAFAFA] hover:text-[#09090B]"
+                        }`}
+                      >
+                        <span className="flex" style={{ color: on ? "#FFFFFF" : f.tone || "#71717A" }}>
+                          {f.icon}
+                        </span>
+                        {f.label}
+                        <span
+                          className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                            on
+                              ? "bg-white/20 text-white"
+                              : n > 0 && f.tone
+                                ? "bg-[#FEF2F2] text-[#DC2626]"
+                                : "bg-[#F4F4F5] text-[#71717A]"
+                          }`}
+                        >
+                          {n}
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {quickFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => setQuickFilter("all")}
+                      className="flex h-8 cursor-pointer items-center gap-1 rounded-full px-3 text-[13px] font-semibold text-[#18181B] hover:bg-[#F4F4F5]"
+                    >
+                      <X size={14} /> Clear
+                    </button>
+                  )}
                 </div>
 
                 {addingCustomList && (
@@ -3632,7 +3705,12 @@ export default function AdminPanelPage() {
                           <button
                             key={p}
                             type="button"
-                            onClick={() => set({ priority: p })}
+                            onClick={() =>
+                              set({
+                                priority: p,
+                                ...(d.dueTouched ? {} : { dueDate: defaultDueForPriority(p) }),
+                              })
+                            }
                             aria-pressed={active}
                             className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border px-2 py-2 text-[13px] font-medium transition"
                             style={
@@ -3654,9 +3732,37 @@ export default function AdminPanelPage() {
                       <input
                         type="date"
                         value={d.dueDate}
-                        onChange={(e) => set({ dueDate: e.target.value })}
+                        onChange={(e) => set({ dueDate: e.target.value, dueTouched: true })}
                         className={createInputClass}
                       />
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {dueQuickPicks().map((pick) => {
+                          const active = d.dueDate === pick.value;
+                          return (
+                            <button
+                              key={pick.label}
+                              type="button"
+                              onClick={() => set({ dueDate: pick.value, dueTouched: true })}
+                              className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                                active
+                                  ? "border-[#18181B] bg-[#18181B] text-white"
+                                  : "border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B] hover:border-[#D4D4D8] hover:text-[#09090B]"
+                              }`}
+                            >
+                              {pick.label}
+                            </button>
+                          );
+                        })}
+                        {d.dueDate && (
+                          <button
+                            type="button"
+                            onClick={() => set({ dueDate: "", dueTouched: true })}
+                            className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#DC2626]"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
                     </Field>
                     <Field label="Milestone name">
                       <input

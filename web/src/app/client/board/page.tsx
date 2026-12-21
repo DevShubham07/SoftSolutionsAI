@@ -67,6 +67,8 @@ import {
   StatCard,
   UI,
   avatarColor,
+  defaultDueForPriority,
+  dueQuickPicks,
   formatMinutes,
   initials,
   listTheme,
@@ -196,6 +198,7 @@ export default function ClientBoardPage() {
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newDueDate, setNewDueDate] = useState("");
+  const [newDueTouched, setNewDueTouched] = useState(false);
   const [newDueLabel, setNewDueLabel] = useState("");
   const [newPriority, setNewPriority] = useState<"Low" | "Medium" | "High" | "Urgent">("Medium");
   const [newAssigneeId, setNewAssigneeId] = useState("");
@@ -746,7 +749,12 @@ export default function ClientBoardPage() {
   }
 
   function openCreate(listName?: string) {
+    const isTeamOrAdmin = Boolean(data?.user && isStaff(data.user.role));
     setCreateList(listName || data?.board?.lists[0] || "To do");
+    setNewAssigneeId(isTeamOrAdmin ? data!.user.id : "");
+    setNewPriority("Medium");
+    setNewDueDate(isTeamOrAdmin ? defaultDueForPriority("Medium") : "");
+    setNewDueTouched(false);
     setShowCreateModal(true);
   }
 
@@ -841,7 +849,12 @@ export default function ClientBoardPage() {
 
   /** Opens Create issue for a column. In the combined view, on a board that has that list. */
   function startCreateIn(listName: string) {
+    const isTeamOrAdmin = Boolean(data?.user && isStaff(data.user.role));
     setCreateList(listName);
+    setNewAssigneeId(isTeamOrAdmin ? data!.user.id : "");
+    setNewPriority("Medium");
+    setNewDueDate(isTeamOrAdmin ? defaultDueForPriority("Medium") : "");
+    setNewDueTouched(false);
     setAddingInList(null);
     setShowCreateModal(true);
     if (combined && !boardLists.includes(listName)) {
@@ -3552,7 +3565,12 @@ export default function ClientBoardPage() {
                         <button
                           key={p}
                           type="button"
-                          onClick={() => setNewPriority(p)}
+                          onClick={() => {
+                            setNewPriority(p);
+                            if (staff && !newDueTouched) {
+                              setNewDueDate(defaultDueForPriority(p));
+                            }
+                          }}
                           aria-pressed={active}
                           className="flex cursor-pointer items-center justify-center gap-1 rounded-lg border-2 px-2 py-2 text-sm font-semibold transition"
                           style={
@@ -3574,9 +3592,48 @@ export default function ClientBoardPage() {
                     <input
                       type="date"
                       value={newDueDate}
-                      onChange={(e) => setNewDueDate(e.target.value)}
+                      onChange={(e) => {
+                        setNewDueDate(e.target.value);
+                        setNewDueTouched(true);
+                      }}
                       className={inputClass}
                     />
+                    {staff && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        {dueQuickPicks().map((pick) => {
+                          const active = newDueDate === pick.value;
+                          return (
+                            <button
+                              key={pick.label}
+                              type="button"
+                              onClick={() => {
+                                setNewDueDate(pick.value);
+                                setNewDueTouched(true);
+                              }}
+                              className={`cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium transition ${
+                                active
+                                  ? "border-[#18181B] bg-[#18181B] text-white"
+                                  : "border-[#E4E4E7] bg-[#FAFAFA] text-[#52525B] hover:border-[#D4D4D8] hover:text-[#09090B]"
+                              }`}
+                            >
+                              {pick.label}
+                            </button>
+                          );
+                        })}
+                        {newDueDate && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewDueDate("");
+                              setNewDueTouched(true);
+                            }}
+                            className="cursor-pointer rounded-md px-2 py-0.5 text-[11px] font-medium text-[#71717A] transition hover:bg-[#F4F4F5] hover:text-[#DC2626]"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </Field>
                   <Field label="Milestone name">
                     <input
