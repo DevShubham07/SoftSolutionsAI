@@ -1,10 +1,10 @@
-export type IndustryId = "featured" | "restaurant" | "school" | "b2b" | "custom";
+export type IndustryId = "fintech" | "restaurant" | "school" | "b2b" | "custom";
 
 export type Industry = { id: IndustryId; label: string; blurb: string };
 
 /** The Work page is grouped by these, in this order. A group with no stops shows an open-slot card instead. */
 export const INDUSTRIES: Industry[] = [
-  { id: "featured", label: "Featured", blurb: "" },
+  { id: "fintech", label: "FinTech", blurb: "" },
   { id: "restaurant", label: "Restaurants", blurb: "" },
   { id: "school", label: "Schools", blurb: "" },
   { id: "b2b", label: "B2B", blurb: "" },
@@ -41,16 +41,13 @@ const demo = (sub: string, embed: string) => ({
 const ALL: Stop[] = [
   {
     slug: "dhanmilan",
-    industry: "featured",
+    industry: "fintech",
     name: "DhanMilan",
     kind: "in-house",
     category: "FinTech · loan marketplace",
     line: "One application compares personal and business loan offers from RBI-regulated banks and NBFCs, free to the borrower.",
     url: "https://dhanmilan.com/",
-    overview: {
-      chips: ["Personal loan", "Business loan", "EMI planner", "Documents", "Complaints"],
-      facts: ["RBI-regulated lenders only", "₹0 to check offers", "Data stored in India"],
-    },
+    poster: { src: "/samples/previews/dhanmilan.jpg", alt: "The DhanMilan homepage, showing the loan-offer check and the personal and business loan cards", tall: true },
   },
   {
     slug: "uptownie",
@@ -64,13 +61,13 @@ const ALL: Stop[] = [
   },
   {
     slug: "dhanboost",
-    industry: "custom",
+    industry: "fintech",
     name: "DhanBoost",
     kind: "client",
     category: "FinTech · digital lending",
     line: "A lending site that converts a borrower in minutes and still discloses every cost a regulated lender must show.",
     url: "https://dhanboost.com/",
-    poster: { src: "/samples/previews/dhanboost.jpg", alt: "The DhanBoost site, showing the loan calculator and repayment-date planner", tall: true },
+    poster: { src: "/samples/previews/dhanboost-v2.jpg", alt: "The DhanBoost homepage, showing loan options and the EMI calculator", tall: true },
   },
   {
     slug: "swashaa",
