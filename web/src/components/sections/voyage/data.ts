@@ -1,9 +1,10 @@
-export type IndustryId = "restaurant" | "school" | "b2b" | "custom";
+export type IndustryId = "featured" | "restaurant" | "school" | "b2b" | "custom";
 
 export type Industry = { id: IndustryId; label: string; blurb: string };
 
 /** The Work page is grouped by these, in this order. A group with no stops shows an open-slot card instead. */
 export const INDUSTRIES: Industry[] = [
+  { id: "featured", label: "Featured", blurb: "" },
   { id: "restaurant", label: "Restaurants", blurb: "" },
   { id: "school", label: "Schools", blurb: "" },
   { id: "b2b", label: "B2B", blurb: "" },
@@ -38,6 +39,19 @@ const demo = (sub: string, embed: string) => ({
 
 // Names, categories and copy from the current samples.html (descriptions condensed to one line each).
 const ALL: Stop[] = [
+  {
+    slug: "dhanmilan",
+    industry: "featured",
+    name: "DhanMilan",
+    kind: "in-house",
+    category: "FinTech · loan marketplace",
+    line: "One application compares personal and business loan offers from RBI-regulated banks and NBFCs, free to the borrower.",
+    url: "https://dhanmilan.com/",
+    overview: {
+      chips: ["Personal loan", "Business loan", "EMI planner", "Documents", "Complaints"],
+      facts: ["RBI-regulated lenders only", "₹0 to check offers", "Data stored in India"],
+    },
+  },
   {
     slug: "uptownie",
     industry: "b2b",

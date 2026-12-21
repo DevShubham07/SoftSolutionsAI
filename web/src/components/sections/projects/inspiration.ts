@@ -11,7 +11,7 @@ export type Reference = {
   image?: string;
 };
 
-export const INSPIRATION: Record<IndustryId, Reference[]> = {
+export const INSPIRATION: Partial<Record<IndustryId, Reference[]>> = {
   restaurant: [
     {
       name: "Delta Cafés",

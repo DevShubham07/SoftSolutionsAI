@@ -8,7 +8,7 @@ import { SITE } from "@/lib/site";
 
 // Title/description/OG carried over from the current samples.html.
 const description =
-  "Sites and software we have built and shipped, by industry: restaurants, schools, B2B brands and custom software. Uptownie, DhanBoost and Swashaa run live for their businesses, plus six more we built in-house.";
+  "Sites and software we have built and shipped, by industry: restaurants, schools, B2B brands and custom software. DhanMilan, Uptownie, DhanBoost and Swashaa run live for their businesses, plus six more we built in-house.";
 const ogDescription =
   "Example builds you can open and click through live. Every SoftSolutionsAI project is custom — these show the range.";
 
