@@ -11,7 +11,8 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const isWorkspace =
     pathname?.startsWith("/client/board") ||
     pathname?.startsWith("/client/admin") ||
-    pathname?.startsWith("/client/profile");
+    pathname?.startsWith("/client/profile") ||
+    pathname?.startsWith("/client/docs");
 
   return (
     <div

@@ -1,8 +1,8 @@
 "use client";
 
-import { ChartColumn, FolderKanban, LayoutDashboard, ListTodo, Plus, UserPlus, Users } from "lucide-react";
+import { BookOpen, ChartColumn, ChevronDown, ChevronRight, FolderKanban, LayoutDashboard, ListTodo, Plus, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useId, useState, useSyncExternalStore } from "react";
 import { SidebarHeading, initials } from "@/components/client/board-ui";
 
 export type AdminTab = "dashboard" | "tasks" | "projects" | "reports" | "teams";
@@ -38,9 +38,11 @@ interface AdminNavProps {
   onSelectBoard?: (boardId: string) => void;
   onCreateBoard?: () => void;
   onInviteBoard?: (board: { boardId: string; clientName: string }) => void;
+  /** The docs page passes its own spaces and page tree; elsewhere the spaces are listed as links. */
+  docs?: ReactNode;
 }
 
-const itemClass = (active: boolean) =>
+export const itemClass = (active: boolean) =>
   `flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors ${
     active
       ? "bg-[#F4F4F5] font-semibold text-[#09090B]"
@@ -56,6 +58,7 @@ export function AdminNav({
   onSelectBoard,
   onCreateBoard,
   onInviteBoard,
+  docs,
 }: AdminNavProps) {
   return (
     <>
@@ -97,7 +100,10 @@ export function AdminNav({
             </Link>
           );
         })}
+        <DocsNavLink active={Boolean(docs)} />
       </nav>
+
+      {docs ?? <DocsSpacesNav />}
 
       <div className="mt-5 mb-1.5 flex items-center justify-between px-2.5">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
@@ -167,5 +173,128 @@ export function AdminNav({
         </nav>
       )}
     </>
+  );
+}
+
+/** Link to the team docs (wiki). Shown to staff only: admins here, team members on the board page. */
+export function DocsNavLink({ active = false, onClick }: { active?: boolean; onClick?: () => void }) {
+  return (
+    <Link href="/client/docs" onClick={onClick} title="SOPs, specs and handovers" className={itemClass(active)}>
+      <span className={active ? "text-[#09090B]" : "text-[#71717A]"}>
+        <BookOpen size={15} />
+      </span>
+      <span className="flex-1 truncate">Docs</span>
+    </Link>
+  );
+}
+
+const SPACE_COLORS = ["#18181B", "#2563EB", "#DB2777", "#059669", "#D97706", "#7C3AED", "#0891B2", "#DC2626"];
+
+export function SpaceBadge({ space, size = 20 }: { space: { spaceId: string; name: string }; size?: number }) {
+  const sum = [...space.spaceId].reduce((a, c) => a + c.charCodeAt(0), 0);
+  return (
+    <span
+      aria-hidden
+      className="flex shrink-0 items-center justify-center rounded font-semibold text-white"
+      style={{ background: SPACE_COLORS[sum % SPACE_COLORS.length], width: size, height: size, fontSize: size * 0.48 }}
+    >
+      {space.name.trim().charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+const SPACES_KEY = "docs-spaces-open";
+const spacesListeners = new Set<() => void>();
+// Used on its own when the browser blocks storage.
+let spacesOpen: boolean | null = null;
+
+function readSpacesOpen() {
+  if (spacesOpen === null) {
+    try {
+      spacesOpen = localStorage.getItem(SPACES_KEY) === "1";
+    } catch {
+      spacesOpen = false;
+    }
+  }
+  return spacesOpen;
+}
+
+/** Opens or closes the "Docs spaces" menu in the sidebar, and remembers it in this browser. */
+export function setDocsSpacesOpen(open: boolean) {
+  spacesOpen = open;
+  try {
+    localStorage.setItem(SPACES_KEY, open ? "1" : "0");
+  } catch {
+    // Remembered until the page is reloaded.
+  }
+  spacesListeners.forEach((l) => l());
+}
+
+function subscribeSpaces(listener: () => void) {
+  spacesListeners.add(listener);
+  return () => {
+    spacesListeners.delete(listener);
+  };
+}
+
+/** One sidebar row that shows or hides all docs spaces, so many spaces don't fill the sidebar. */
+export function DocsSpacesMenu({ count, action, children }: { count: number; action?: ReactNode; children: ReactNode }) {
+  const open = useSyncExternalStore(subscribeSpaces, readSpacesOpen, () => false);
+  const listId = useId();
+  return (
+    <div className="mt-3">
+      <div className="flex items-center gap-1 rounded-lg pr-1 hover:bg-[#F4F4F5]/70">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={listId}
+          onClick={() => setDocsSpacesOpen(!open)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-[#52525B] hover:text-[#09090B]"
+        >
+          <span className="text-[#71717A]">{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span>
+          <span className="flex-1 truncate">Docs spaces</span>
+          <span className="text-[11px] tabular-nums text-[#71717A]">{count}</span>
+        </button>
+        {action}
+      </div>
+      <div id={listId} hidden={!open} className="mt-0.5 pl-2">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Docs spaces as links, for the admin and board pages. Staff only: the API refuses clients. */
+export function DocsSpacesNav({ onClick }: { onClick?: () => void }) {
+  const [spaces, setSpaces] = useState<{ spaceId: string; name: string }[]>([]);
+  useEffect(() => {
+    let gone = false;
+    void (async () => {
+      const res = await fetch("/api/docs?nav=1", { credentials: "same-origin" }).catch(() => null);
+      const data = res?.ok ? await res.json().catch(() => null) : null;
+      if (!gone && data) setSpaces(data.spaces);
+    })();
+    return () => {
+      gone = true;
+    };
+  }, []);
+  // Without spaces the Docs link above is enough.
+  if (spaces.length === 0) return null;
+  return (
+    <DocsSpacesMenu count={spaces.length}>
+      <nav className="space-y-0.5" aria-label="Docs spaces">
+        {spaces.map((s) => (
+          <Link
+            key={s.spaceId}
+            href={`/client/docs?space=${encodeURIComponent(s.spaceId)}`}
+            onClick={onClick}
+            className={itemClass(false)}
+          >
+            <SpaceBadge space={s} />
+            <span className="flex-1 truncate">{s.name}</span>
+          </Link>
+        ))}
+      </nav>
+    </DocsSpacesMenu>
   );
 }

@@ -86,7 +86,7 @@ import { usePortalTitle } from "@/lib/use-portal-title";
 import { DescriptionEditor } from "@/components/client/description-editor";
 import { loginHrefForCurrentPage } from "@/lib/client-links";
 import { buildBoardClaudePrompt } from "@/lib/claude-prompt";
-import { AdminNav, boardHref } from "@/components/client/admin-nav";
+import { AdminNav, DocsNavLink, DocsSpacesNav, boardHref } from "@/components/client/admin-nav";
 import type { AssignableUser, BoardCard } from "@/lib/client-storage";
 
 const DEFAULT_LISTS = ["To do", "In progress", "In review", "Done"] as const;
@@ -1321,7 +1321,9 @@ export default function ClientBoardPage() {
                   </button>
                 );
               })}
+              {staff && <DocsNavLink onClick={closeNav} />}
             </nav>
+            {staff && <DocsSpacesNav onClick={closeNav} />}
 
             <SidebarHeading>Progress</SidebarHeading>
             {(() => {
