@@ -1,9 +1,10 @@
-export type IndustryId = "restaurant" | "school" | "b2b" | "custom";
+export type IndustryId = "fintech" | "restaurant" | "school" | "b2b" | "custom";
 
 export type Industry = { id: IndustryId; label: string; blurb: string };
 
 /** The Work page is grouped by these, in this order. A group with no stops shows an open-slot card instead. */
 export const INDUSTRIES: Industry[] = [
+  { id: "fintech", label: "FinTech", blurb: "" },
   { id: "restaurant", label: "Restaurants", blurb: "" },
   { id: "school", label: "Schools", blurb: "" },
   { id: "b2b", label: "B2B", blurb: "" },
@@ -39,6 +40,16 @@ const demo = (sub: string, embed: string) => ({
 // Names, categories and copy from the current samples.html (descriptions condensed to one line each).
 const ALL: Stop[] = [
   {
+    slug: "dhanmilan",
+    industry: "fintech",
+    name: "DhanMilan",
+    kind: "in-house",
+    category: "FinTech · loan marketplace",
+    line: "One application compares personal and business loan offers from RBI-regulated banks and NBFCs, free to the borrower.",
+    url: "https://dhanmilan.com/",
+    poster: { src: "/samples/previews/dhanmilan.jpg", alt: "The DhanMilan homepage, showing the loan-offer check and the personal and business loan cards", tall: true },
+  },
+  {
     slug: "uptownie",
     industry: "b2b",
     name: "Uptownie",
@@ -50,13 +61,13 @@ const ALL: Stop[] = [
   },
   {
     slug: "dhanboost",
-    industry: "custom",
+    industry: "fintech",
     name: "DhanBoost",
     kind: "client",
     category: "FinTech · digital lending",
     line: "A lending site that converts a borrower in minutes and still discloses every cost a regulated lender must show.",
     url: "https://dhanboost.com/",
-    poster: { src: "/samples/previews/dhanboost.jpg", alt: "The DhanBoost site, showing the loan calculator and repayment-date planner", tall: true },
+    poster: { src: "/samples/previews/dhanboost-v2.jpg", alt: "The DhanBoost homepage, showing loan options and the EMI calculator", tall: true },
   },
   {
     slug: "swashaa",
@@ -81,7 +92,7 @@ const ALL: Stop[] = [
     url: "https://dinevibes.in/",
     embed: "https://dinevibes.in/",
     viewer: "/samples/dinevibes.html",
-    poster: { src: "/samples/previews/dinevibes.jpg", alt: "The DineVibe Studio marketing site homepage" },
+    poster: { src: "/samples/previews/dinevibes-v2.jpg", alt: "The DineVibe Studio marketing site homepage" },
   },
   {
     slug: "eschool365",
