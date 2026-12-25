@@ -6,14 +6,11 @@ import {
   AlarmClock,
   Archive,
   ArrowRight,
-  ArrowRightLeft,
   ChartColumn,
   Check,
   CheckCircle2,
   ChevronDown,
   Clock,
-  GripVertical,
-  History,
   Inbox,
   Layers,
   LayoutDashboard,
@@ -26,31 +23,31 @@ import {
   Search,
   Shield,
   SquareKanban,
-  Trash2,
   TrendingUp,
   UserPlus,
   UserX,
   User as UserIcon,
   X,
 } from "lucide-react";
-import { AnimatePresence, LayoutGroup, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  CSSProperties,
-  DragEvent,
   FormEvent,
   ReactNode,
   useCallback,
+  useDeferredValue,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { CardDetailPanel } from "@/components/client/card-detail-modal";
-import { QuickMoveDock } from "@/components/client/quick-move-dock";
+import { BoardActivity, LiveClock, UpcomingDueDates } from "@/components/client/board-activity";
+import { createLoadGuard, useLiveChanges } from "@/components/client/use-live-changes";
+import { BoardColumns } from "@/components/client/board-columns";
 import {
   Avatar,
-  BoardCardTile,
   BoardSkeleton,
   BrandMark,
   DueChip,
@@ -69,7 +66,6 @@ import {
   avatarColor,
   defaultDueForPriority,
   dueQuickPicks,
-  formatMinutes,
   initials,
   listTheme,
   localYmd,
@@ -92,6 +88,7 @@ import type { AssignableUser, BoardCard } from "@/lib/client-storage";
 const DEFAULT_LISTS = ["To do", "In progress", "In review", "Done"] as const;
 
 interface BoardResponse {
+  stamp?: string;
   user: {
     id: string;
     email: string;
@@ -120,7 +117,6 @@ function getGreeting(): string {
   return "Good evening";
 }
 type QuickFilter = "all" | "mine" | "unassigned" | "overdue";
-type ActivityTab = "all" | "comments" | "history" | "worklog";
 
 function formatTime(iso?: string) {
   if (!iso) return "";
@@ -139,6 +135,77 @@ function formatTime(iso?: string) {
 const inputClass =
   "w-full rounded-lg border-2 border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2 text-sm text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:bg-[#F4F4F5] focus:border-[#388BFF] focus:bg-white";
 
+const isCardOverdue = (c: BoardCard, today: string, doneList: string) =>
+  Boolean(c.dueDate && c.dueDate < today && c.list !== doneList);
+
+/** What the page works out from the loaded boards: which cards and lists are in scope, and each issue's key. */
+function boardShape(data: BoardResponse | null, wantCombined: boolean) {
+  const board = data?.board;
+  const boardCards = board?.cards ?? [];
+  const boardLists: string[] = board?.lists.length ? board.lists : [...DEFAULT_LISTS];
+  // Clients on more than one board: the Board view shows every board together unless one is picked.
+  const clientBoards =
+    data && data.user.role !== "admin" && data.allBoards && data.allBoards.length > 1 ? data.allBoards : null;
+  const combined = Boolean(clientBoards) && wantCombined;
+  const boardNameOfCard = new Map<string, string>();
+  clientBoards?.forEach((b) => b.cards.forEach((c) => boardNameOfCard.set(c.id, b.clientName)));
+  // Union of every board's lists: standard columns first, custom ones before "Done".
+  const lists = combined
+    ? (() => {
+        const all = new Set<string>();
+        clientBoards!.forEach((b) => (b.lists.length ? b.lists : [...DEFAULT_LISTS]).forEach((l) => all.add(l)));
+        const std = (DEFAULT_LISTS as readonly string[]).filter((l) => all.has(l));
+        const custom = [...all].filter((l) => !std.includes(l));
+        const done = std.filter((l) => l.toLowerCase() === "done");
+        return [...std.filter((l) => !done.includes(l)), ...custom, ...done];
+      })()
+    : boardLists;
+  const scopeCards = combined ? clientBoards!.flatMap((b) => b.cards) : boardCards;
+
+  const cardKeyMap = new Map<string, string>();
+  const addKeys = (boardId: string, cards: BoardCard[]) => {
+    const prefix = boardId.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase() || "TASK";
+    cards.forEach((c, idx) => {
+      if (!cardKeyMap.has(c.id)) cardKeyMap.set(c.id, `${prefix}-${idx + 1}`);
+    });
+  };
+  addKeys(board?.boardId ?? "", boardCards);
+  clientBoards?.forEach((b) => addKeys(b.boardId, b.cards));
+
+  return {
+    boardLists,
+    clientBoards,
+    combined,
+    boardNameOfCard,
+    lists,
+    scopeCards,
+    doneList: lists.find((l) => l.toLowerCase() === "done") || "Done",
+    cardKeyMap,
+    activeCards: scopeCards.filter((c) => !c.archived),
+  };
+}
+
+/**
+ * Every save reloads the board. Keep the old object for each card that came back the same,
+ * so only the cards that really changed are drawn again.
+ */
+function keepUnchanged(prev: BoardResponse | null, next: BoardResponse): BoardResponse {
+  if (!prev) return next;
+  const old = new Map<string, BoardCard>();
+  prev.allBoards?.forEach((b) => b.cards.forEach((c) => old.set(c.id, c)));
+  prev.board?.cards.forEach((c) => old.set(c.id, c));
+  const reuse = (cards: BoardCard[]) =>
+    cards.map((c) => {
+      const was = old.get(c.id);
+      return was && was.updatedAt === c.updatedAt && JSON.stringify(was) === JSON.stringify(c) ? was : c;
+    });
+  return {
+    ...next,
+    board: next.board && { ...next.board, cards: reuse(next.board.cards) },
+    allBoards: next.allBoards?.map((b) => ({ ...b, cards: reuse(b.cards) })),
+  };
+}
+
 export default function ClientBoardPage() {
   const router = useRouter();
   const [data, setData] = useState<BoardResponse | null>(null);
@@ -149,7 +216,6 @@ export default function ClientBoardPage() {
   const [view, setView] = useState<BoardView>("dashboard");
   // Clients with several boards see all of them together on the Board view unless they pick one.
   const [boardScope, setBoardScope] = useState<"all" | "board">("all");
-  const [nowDate, setNowDate] = useState<Date | null>(null);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [assigneeFilter, setAssigneeFilter] = useState<string[]>([]);
   const [search, setSearch] = useState("");
@@ -160,7 +226,6 @@ export default function ClientBoardPage() {
   // Touch screens can't drag cards: the card's "Move" button opens this sheet instead.
   const [moveSheetCardId, setMoveSheetCardId] = useState<string | null>(null);
   const [mobileActivityOpen, setMobileActivityOpen] = useState(false);
-  const swipeStart = useRef<{ x: number; y: number } | null>(null);
 
   // Mobile nav drawer: close on Escape, lock page scroll while open.
   useEffect(() => {
@@ -189,10 +254,7 @@ export default function ClientBoardPage() {
     document.title = `${prefix} — SoftSolutionsAI`;
   }, [data?.user?.role]);
 
-  const [boardActivityTab, setBoardActivityTab] = useState<ActivityTab>("all");
-  const [boardActivityNewest, setBoardActivityNewest] = useState(true);
 
-  const [addingInList, setAddingInList] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createList, setCreateList] = useState("To do");
   const [newTitle, setNewTitle] = useState("");
@@ -206,8 +268,6 @@ export default function ClientBoardPage() {
 
   const [addingCustomList, setAddingCustomList] = useState(false);
   const [customListName, setCustomListName] = useState("");
-  const [renamingList, setRenamingList] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [highlightCommentId, setHighlightCommentId] = useState<string | null>(null);
@@ -222,11 +282,6 @@ export default function ClientBoardPage() {
   const urlReadyRef = useRef(false);
   const lastPushRef = useRef(0);
 
-  const [dragCardId, setDragCardId] = useState<string | null>(null);
-  const [dragSourceList, setDragSourceList] = useState<string | null>(null);
-  const [dropTargetList, setDropTargetList] = useState<string | null>(null);
-  // Where a dragged issue would land: a slot index in a column (0 = top).
-  const [dragSlot, setDragSlot] = useState<{ list: string; index: number } | null>(null);
   const [clientPane, setClientPane] = useState<
     | "total"
     | "in_progress"
@@ -240,16 +295,23 @@ export default function ClientBoardPage() {
   const [paneSearch, setPaneSearch] = useState("");
   const [loadError, setLoadError] = useState<{ status: number; message: string } | null>(null);
 
+  const [loadGuard] = useState(createLoadGuard);
   const loadBoard = useCallback(
-    async (boardId?: string) => {
+    /** `canApply` marks a background refresh: it is dropped when it comes at a bad moment. */
+    async (boardId?: string, canApply?: () => boolean) => {
+      const stillWanted = loadGuard.start(canApply);
       const query = boardId ? `?boardId=${encodeURIComponent(boardId)}` : "";
       const res = await fetch(`/api/board${query}`, { credentials: "same-origin" });
+      if (canApply && res.status >= 500) return; // the next check tries again
       if (res.status === 401) {
         router.replace(loginHrefForCurrentPage());
         return;
       }
       if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!stillWanted()) return;
+        // Removed from this board (or it was archived) while it was open: stop showing it.
+        if (canApply) setData(null);
         if (res.status === 404) {
           const authRes = await fetch("/api/login", { credentials: "same-origin" });
           const authJson = (await authRes.json().catch(() => ({}))) as {
@@ -269,16 +331,25 @@ export default function ClientBoardPage() {
         return;
       }
       const json = (await res.json()) as BoardResponse;
+      if (!stillWanted()) return;
       if (!json.board) {
         setView("dashboard");
       }
       setLoadError(null);
-      setData(json);
+      setData((prev) => keepUnchanged(prev, json));
       setLoading(false);
       return json;
     },
-    [router]
+    [router, loadGuard]
   );
+
+  // Issues that other people create, move or edit show up on their own.
+  useLiveChanges({
+    boardId: data?.board?.boardId ?? null,
+    stamp: data?.board ? data.stamp : undefined,
+    busy: saving,
+    reload: (canApply) => loadBoard(data?.board?.boardId, canApply),
+  });
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -410,14 +481,11 @@ export default function ClientBoardPage() {
     };
   }, [boardMenuOpen]);
 
+  // Redraws the page when the day changes (overdue marks) or the greeting does; the clock itself is LiveClock.
+  const [, setDayPart] = useState("");
   useEffect(() => {
-    const update = () => setNowDate(new Date());
-    const init = window.setTimeout(update, 0);
-    const t = window.setInterval(update, 1000);
-    return () => {
-      window.clearTimeout(init);
-      window.clearInterval(t);
-    };
+    const t = window.setInterval(() => setDayPart(`${localYmd()} ${getGreeting()}`), 30_000);
+    return () => window.clearInterval(t);
   }, []);
 
   useEffect(() => {
@@ -498,8 +566,9 @@ export default function ClientBoardPage() {
     return false;
   }
 
-  async function mutateCard(payload: Record<string, unknown>) {
-    if (!data?.board) return;
+  /** Returns false when the change was not saved. */
+  async function mutateCard(payload: Record<string, unknown>): Promise<boolean> {
+    if (!data?.board) return false;
     setSaving(true);
     setErrorMsg("");
     try {
@@ -516,9 +585,10 @@ export default function ClientBoardPage() {
       if (!res.ok) {
         const errJson = (await res.json().catch(() => ({}))) as { error?: string };
         setErrorMsg(errJson.error || "Could not save change");
-        return;
+        return false;
       }
       await loadBoard(data.board.boardId);
+      return true;
     } finally {
       setSaving(false);
     }
@@ -620,7 +690,6 @@ export default function ClientBoardPage() {
     setNewPriority("Medium");
     setNewAssigneeId("");
     setNewClientEditable(true);
-    setAddingInList(null);
     setShowCreateModal(false);
   }
 
@@ -632,36 +701,8 @@ export default function ClientBoardPage() {
     setAddingCustomList(false);
   }
 
-  async function handleRenameList(e: FormEvent, oldName: string) {
-    e.preventDefault();
-    if (!renameValue.trim() || renameValue.trim() === oldName) {
-      setRenamingList(null);
-      return;
-    }
-    await mutateBoard({ action: "rename_list", oldName, newName: renameValue.trim() });
-    setRenamingList(null);
-  }
-
-  function handleCardDragStart(e: DragEvent, cardId: string) {
-    e.stopPropagation();
-    setDragSourceList(null);
-    setDragCardId(cardId);
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", `card:${cardId}`);
-  }
-
-  function handleListDragStart(e: DragEvent, listName: string) {
-    setDragCardId(null);
-    setDragSourceList(listName);
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", `list:${listName}`);
-  }
-
-  function handleDragEnd() {
-    setDragCardId(null);
-    setDragSourceList(null);
-    setDropTargetList(null);
-    setDragSlot(null);
+  async function renameList(oldName: string, newName: string) {
+    await mutateBoard({ action: "rename_list", oldName, newName });
   }
 
   function optimisticMoveCard(cardId: string, targetList: string, targetPosition?: number) {
@@ -680,10 +721,12 @@ export default function ClientBoardPage() {
       targetItems.splice(insertAt, 0, updated);
       const posMap = new Map<string, number>();
       targetItems.forEach((c, i) => posMap.set(c.id, i));
-      return [
-        ...without.map((c) => (posMap.has(c.id) ? { ...c, position: posMap.get(c.id)! } : c)),
-        { ...updated, position: posMap.get(cardId) ?? insertAt },
-      ];
+      // Keep every card's place in the array: issue numbers (ADMI-12) are counted from it.
+      return cards.map((c) => {
+        if (c.id === cardId) return { ...updated, position: insertAt };
+        const position = posMap.get(c.id);
+        return position === undefined || position === c.position ? c : { ...c, position };
+      });
     };
     setData((prev) => {
       if (!prev?.board) return prev;
@@ -708,39 +751,28 @@ export default function ClientBoardPage() {
     });
   }
 
-  async function handleColumnDrop(e: DragEvent, targetList: string) {
-    e.preventDefault();
-    setDropTargetList(null);
-    setDragSlot(null);
-
-    if (dragCardId) {
-      const cardId = dragCardId;
-      setDragCardId(null);
-      if (!canMoveTo(cardId, targetList)) return;
-      optimisticMoveCard(cardId, targetList);
-      await mutateCard({ action: "move", cardId, list: targetList });
-      return;
-    }
-
-    if (dragSourceList && dragSourceList !== targetList) {
-      const sourceList = dragSourceList;
-      setDragSourceList(null);
-      optimisticBulkMove(sourceList, targetList);
-      await mutateCard({ action: "bulk_move", sourceList, targetList });
+  /** Saves a move already shown on screen. When it returns false, the caller puts the cards back. */
+  async function saveMove(payload: Record<string, unknown>): Promise<boolean> {
+    try {
+      return await mutateCard(payload);
+    } catch {
+      setErrorMsg("Network error: the move wasn't saved.");
+      return false;
     }
   }
 
-  async function handleCardDrop(e: DragEvent, targetList: string, targetPosition: number) {
-    e.preventDefault();
-    e.stopPropagation();
-    setDropTargetList(null);
-    setDragSlot(null);
-    if (!dragCardId) return;
-    const cardId = dragCardId;
-    setDragCardId(null);
-    if (!canMoveTo(cardId, targetList)) return;
-    optimisticMoveCard(cardId, targetList, targetPosition);
-    await mutateCard({ action: "move", cardId, list: targetList, position: targetPosition });
+  async function moveCard(cardId: string, list: string, position?: number) {
+    if (!canMoveTo(cardId, list)) return;
+    const before = data;
+    optimisticMoveCard(cardId, list, position);
+    const payload = { action: "move", cardId, list, ...(position === undefined ? {} : { position }) };
+    if (!(await saveMove(payload))) setData(before);
+  }
+
+  async function moveAll(sourceList: string, targetList: string) {
+    const before = data;
+    optimisticBulkMove(sourceList, targetList);
+    if (!(await saveMove({ action: "bulk_move", sourceList, targetList }))) setData(before);
   }
 
   async function handleLogout() {
@@ -757,6 +789,36 @@ export default function ClientBoardPage() {
     setNewDueTouched(false);
     setShowCreateModal(true);
   }
+
+  // Worked out once per change of data, not on every keystroke or click elsewhere on the page.
+  const today = data ? localYmd() : ""; // no clock while the empty page is built on the server
+  const shape = useMemo(
+    () => boardShape(data, boardScope === "all" && view === "kanban"),
+    [data, boardScope, view]
+  );
+  // The box updates at once; filtering the cards may follow a moment later.
+  const q = useDeferredValue(search).trim().toLowerCase();
+  const userId = data?.user.id;
+  const visibleCards = useMemo(
+    () =>
+      shape.scopeCards.filter((c) => {
+        if (!showArchived && c.archived) return false;
+        if (quickFilter === "mine" && c.assignee?.userId !== userId) return false;
+        if (quickFilter === "unassigned" && c.assignee) return false;
+        if (quickFilter === "overdue" && !isCardOverdue(c, today, shape.doneList)) return false;
+        if (assigneeFilter.length > 0) {
+          const id = c.assignee?.userId || "__none__";
+          if (!assigneeFilter.includes(id)) return false;
+        }
+        if (q) {
+          const key = shape.cardKeyMap.get(c.id) || "";
+          const hay = `${key} ${c.title} ${c.description} ${c.dueLabel || ""} ${c.assignee?.name || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      }),
+    [shape, showArchived, quickFilter, userId, today, assigneeFilter, q]
+  );
 
   // Tab title follows who is signed in: Admin Console, Team Workspace or Client Portal.
   usePortalTitle(data?.user.role, data?.board?.clientName);
@@ -855,7 +917,6 @@ export default function ClientBoardPage() {
     setNewPriority("Medium");
     setNewDueDate(isTeamOrAdmin ? defaultDueForPriority("Medium") : "");
     setNewDueTouched(false);
-    setAddingInList(null);
     setShowCreateModal(true);
     if (combined && !boardLists.includes(listName)) {
       const target = clientBoards!.find((b) => (b.lists.length ? b.lists : [...DEFAULT_LISTS] as string[]).includes(listName));
@@ -888,26 +949,7 @@ export default function ClientBoardPage() {
       setBoardCreateBusy(false);
     }
   }
-  const boardLists = board.lists.length ? board.lists : [...DEFAULT_LISTS];
-  // Clients on more than one board: the Board view shows every board together unless one is picked.
-  const clientBoards = !isAdmin && data.allBoards && data.allBoards.length > 1 ? data.allBoards : null;
-  const combined = Boolean(clientBoards) && boardScope === "all" && view === "kanban";
-  const boardNameOfCard = new Map<string, string>();
-  clientBoards?.forEach((b) => b.cards.forEach((c) => boardNameOfCard.set(c.id, b.clientName)));
-  // Union of every board's lists: standard columns first, custom ones before "Done".
-  const lists = combined
-    ? (() => {
-        const all = new Set<string>();
-        clientBoards!.forEach((b) => (b.lists.length ? b.lists : [...DEFAULT_LISTS]).forEach((l) => all.add(l)));
-        const std = (DEFAULT_LISTS as readonly string[]).filter((l) => all.has(l));
-        const custom = [...all].filter((l) => !std.includes(l));
-        const done = std.filter((l) => l.toLowerCase() === "done");
-        return [...std.filter((l) => !done.includes(l)), ...custom, ...done];
-      })()
-    : boardLists;
-  const scopeCards = combined ? clientBoards!.flatMap((b) => b.cards) : board.cards;
-  const today = localYmd();
-  const doneList = lists.find((l) => l.toLowerCase() === "done") || "Done";
+  const { boardLists, clientBoards, combined, boardNameOfCard, lists, scopeCards, doneList, cardKeyMap, activeCards } = shape;
 
   const keyPrefix =
     board.boardId
@@ -915,17 +957,7 @@ export default function ClientBoardPage() {
       .slice(0, 4)
       .toUpperCase() || "TASK";
 
-  const cardKeyMap = new Map<string, string>();
-  board.cards.forEach((c, idx) => cardKeyMap.set(c.id, `${keyPrefix}-${idx + 1}`));
-  clientBoards?.forEach((b) => {
-    const prefix = b.boardId.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase() || "TASK";
-    b.cards.forEach((c, idx) => {
-      if (!cardKeyMap.has(c.id)) cardKeyMap.set(c.id, `${prefix}-${idx + 1}`);
-    });
-  });
-
-  const activeCards = scopeCards.filter((c) => !c.archived);
-  const isOverdue = (c: BoardCard) => Boolean(c.dueDate && c.dueDate < today && c.list !== doneList);
+  const isOverdue = (c: BoardCard) => isCardOverdue(c, today, doneList);
   const filterCounts: Record<QuickFilter, number> = {
     all: activeCards.length,
     mine: activeCards.filter((c) => c.assignee?.userId === user.id).length,
@@ -933,107 +965,15 @@ export default function ClientBoardPage() {
     overdue: activeCards.filter(isOverdue).length,
   };
 
-  const q = search.trim().toLowerCase();
-  const visibleCards = scopeCards.filter((c) => {
-    if (!showArchived && c.archived) return false;
-    if (quickFilter === "mine" && c.assignee?.userId !== user.id) return false;
-    if (quickFilter === "unassigned" && c.assignee) return false;
-    if (quickFilter === "overdue" && !isOverdue(c)) return false;
-    if (assigneeFilter.length > 0) {
-      const id = c.assignee?.userId || "__none__";
-      if (!assigneeFilter.includes(id)) return false;
-    }
-    if (q) {
-      const key = cardKeyMap.get(c.id) || "";
-      const hay = `${key} ${c.title} ${c.description} ${c.dueLabel || ""} ${c.assignee?.name || ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-
   const filtersActive = quickFilter !== "all" || assigneeFilter.length > 0 || q.length > 0;
   const archivedCount = scopeCards.filter((c) => c.archived).length;
-  const activeMobileList = lists.includes(mobileList) ? mobileList : lists[0];
   const selectedCard = board.cards.find((c) => c.id === selectedCardId) || null;
   const openVisibleCards = visibleCards.filter((c) => c.list !== doneList);
   const activeIssue =
     openVisibleCards.find((c) => c.id === activeIssueId) || openVisibleCards[0] || null;
 
   const doneCount = activeCards.filter((c) => c.list === doneList).length;
-  const overdueCount = filterCounts.overdue;
   const completionPct = Math.round((doneCount / (activeCards.length || 1)) * 100);
-
-  // Build board-wide Activity feed (All, Comments, History, Work log)
-  type BoardActivityItem = {
-    id: string;
-    kind: "comment" | "history" | "worklog";
-    cardId: string;
-    cardKey: string;
-    cardTitle: string;
-    actorName: string;
-    actorRole: string;
-    text: string;
-    timestamp: string;
-    isReply?: boolean;
-  };
-
-  const allBoardActivity: BoardActivityItem[] = scopeCards
-    .flatMap((c) => {
-      const cardKey = cardKeyMap.get(c.id) || "";
-      const comments = (c.comments || []).map((cm) => ({
-        id: cm.id,
-        kind: "comment" as const,
-        cardId: c.id,
-        cardKey,
-        cardTitle: c.title,
-        actorName: cm.authorName,
-        actorRole: cm.authorRole,
-        text: cm.body,
-        timestamp: cm.createdAt,
-        isReply: Boolean(cm.parentId),
-      }));
-      const history = (c.history || []).map((h) => ({
-        id: h.id,
-        kind: "history" as const,
-        cardId: c.id,
-        cardKey,
-        cardTitle: c.title,
-        actorName: h.actorName,
-        actorRole: h.actorRole,
-        text: h.details,
-        timestamp: h.timestamp,
-      }));
-      const worklogs = (c.worklogs || []).map((w) => ({
-        id: w.id,
-        kind: "worklog" as const,
-        cardId: c.id,
-        cardKey,
-        cardTitle: c.title,
-        actorName: w.authorName,
-        actorRole: w.authorRole,
-        text: `Logged ${formatMinutes(w.timeSpentMinutes)} (${w.workDate})${w.note ? ` — ${w.note}` : ""}`,
-        timestamp: w.createdAt,
-      }));
-      return [...comments, ...history, ...worklogs];
-    })
-    .sort((a, b) =>
-      boardActivityNewest
-        ? b.timestamp.localeCompare(a.timestamp)
-        : a.timestamp.localeCompare(b.timestamp)
-    );
-
-  const filteredBoardActivity =
-    boardActivityTab === "all"
-      ? allBoardActivity
-      : allBoardActivity.filter((item) =>
-          boardActivityTab === "comments"
-            ? item.kind === "comment"
-            : boardActivityTab === "history"
-            ? item.kind === "history"
-            : item.kind === "worklog"
-        );
-
-  const totalBoardComments = allBoardActivity.filter((a) => a.kind === "comment").length;
 
   const viewTitle =
     view === "dashboard"
@@ -1512,22 +1452,7 @@ export default function ClientBoardPage() {
                   {viewTitle}
                 </motion.h1>
               </AnimatePresence>
-              {view === "dashboard" && nowDate && (
-                <p className="mt-1 text-xs tabular-nums text-[#71717A]">
-                  {nowDate.toLocaleDateString(undefined, {
-                    weekday: "short",
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                  })}{" "}
-                  ·{" "}
-                  {nowDate.toLocaleTimeString(undefined, {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    second: "2-digit",
-                  })}
-                </p>
-              )}
+              {view === "dashboard" && <LiveClock />}
             </div>
 
             {/* Phone: list/archive actions sit beside the title so the filter row has room */}
@@ -2312,487 +2237,31 @@ export default function ClientBoardPage() {
           {/* =========================== VIEW: BOARD =========================== */}
           {view === "kanban" && (
             <div className="space-y-4 md:space-y-8">
-              {/* Mobile column switcher */}
-              <div className="sticky top-14 z-20 -mx-4 border-b border-[#E4E4E7] bg-[#FAFAFA]/95 backdrop-blur-md sm:-mx-6 md:hidden">
-                <div
-                  role="tablist"
-                  aria-label="Board columns"
-                  className="flex overflow-x-auto px-2 [scrollbar-width:none] sm:px-4 [&::-webkit-scrollbar]:hidden"
-                >
-                  {lists.map((listName) => {
-                    const count = visibleCards.filter((c) => c.list === listName).length;
-                    const active = activeMobileList === listName;
-                    const theme = listTheme(listName);
-                    return (
-                      <button
-                        key={listName}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={(e) => {
-                          setMobileList(listName);
-                          e.currentTarget.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-                        }}
-                        className="relative flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap px-3 py-3 text-[13.5px] font-semibold transition-colors"
-                        style={{ color: active ? UI.ink : UI.ink2 }}
-                      >
-                        <span className="h-2 w-2 rounded-full" style={{ background: theme.color }} />
-                        {listName}
-                        <span
-                          className="rounded-full px-1.5 text-[11px] tabular-nums"
-                          style={active ? { background: theme.soft, color: theme.text } : { background: "#F0F0F2", color: UI.ink2 }}
-                        >
-                          {count}
-                        </span>
-                        {active && (
-                          <motion.span
-                            layoutId="mobile-col-underline"
-                            className="absolute inset-x-2 -bottom-px h-[2.5px] rounded-full"
-                            style={{ background: theme.color }}
-                            transition={{ type: "spring", stiffness: 500, damping: 40 }}
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Columns */}
-              <LayoutGroup>
-                <div
-                  className="flex items-stretch gap-4 pb-4 md:-mx-6 md:overflow-x-auto md:px-6"
-                  onTouchStart={(e) => {
-                    const t = e.touches[0];
-                    swipeStart.current = { x: t.clientX, y: t.clientY };
-                  }}
-                  onTouchEnd={(e) => {
-                    const start = swipeStart.current;
-                    swipeStart.current = null;
-                    if (!start || window.innerWidth >= 768) return;
-                    const t = e.changedTouches[0];
-                    const dx = t.clientX - start.x;
-                    const dy = t.clientY - start.y;
-                    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-                    const i = lists.indexOf(activeMobileList);
-                    const next = lists[i + (dx < 0 ? 1 : -1)];
-                    if (next) setMobileList(next);
-                  }}
-                >
-                  {lists.map((listName, colIdx) => {
-                    const columnCards = visibleCards
-                      .filter((c) => c.list === listName)
-                      .sort((a, b) => a.position - b.position);
-                    const isDropTarget = dropTargetList === listName;
-                    const theme = listTheme(listName);
-                    const isDoneCol = listName === doneList;
-
-                    // Drop slot for this column, hidden where dropping wouldn't move the issue.
-                    const draggedIdx = dragCardId ? columnCards.findIndex((c) => c.id === dragCardId) : -1;
-                    const rawSlot = dragCardId && dragSlot?.list === listName ? dragSlot.index : null;
-                    const slotIndex =
-                      rawSlot !== null && draggedIdx >= 0 && (rawSlot === draggedIdx || rawSlot === draggedIdx + 1)
-                        ? null
-                        : rawSlot;
-                    // Line position -> the index the server expects: among the dragged issue's board's
-                    // issues in this list (not archived, not counting the dragged one), place it just
-                    // above the first of them that sits below the line. Uses the full list, so hidden
-                    // (filtered-out) issues don't throw the position off.
-                    const positionAt = (slot: number) => {
-                      const ownerCards =
-                        clientBoards?.find((b) => b.cards.some((c) => c.id === dragCardId))?.cards || board.cards;
-                      const full = ownerCards
-                        .filter((c) => c.list === listName && !c.archived && c.id !== dragCardId)
-                        .sort((a, b) => a.position - b.position);
-                      const inFull = (id: string) => full.findIndex((f) => f.id === id);
-                      const next = columnCards.slice(slot).find((c) => inFull(c.id) >= 0);
-                      if (next) return inFull(next.id);
-                      const prev = [...columnCards.slice(0, slot)].reverse().find((c) => inFull(c.id) >= 0);
-                      return prev ? inFull(prev.id) + 1 : full.length;
-                    };
-                    // Every drop in this column lands at the line.
-                    const dropHere = (e: DragEvent) => {
-                      if (!dragCardId) {
-                        void handleColumnDrop(e, listName); // "Move all" from another column
-                        return;
-                      }
-                      if (slotIndex === null && rawSlot !== null) {
-                        // Line hidden because the issue is already there: nothing to do.
-                        e.preventDefault();
-                        e.stopPropagation();
-                        handleDragEnd();
-                        return;
-                      }
-                      void handleCardDrop(e, listName, positionAt(slotIndex ?? columnCards.length));
-                    };
-
-                    return (
-                      <motion.section
-                        key={listName}
-                        initial={{ opacity: 0, y: 16 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: colIdx * 0.05, duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-                        onDragOver={(e) => {
-                          e.preventDefault();
-                          if (dropTargetList !== listName) setDropTargetList(listName);
-                          // Below the last card or in empty space: the slot goes at the end.
-                          if (dragCardId && !(e.target as Element).closest?.("[data-drop-item]")) {
-                            const end = columnCards.length;
-                            if (dragSlot?.list !== listName || dragSlot.index !== end) {
-                              setDragSlot({ list: listName, index: end });
-                            }
-                          }
-                        }}
-                        onDragLeave={(e) => {
-                          if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                            setDropTargetList(null);
-                            if (dragSlot?.list === listName) setDragSlot(null);
-                          }
-                        }}
-                        onDrop={dropHere}
-                        aria-label={`${listName} column`}
-                        className={`${
-                          activeMobileList === listName ? "flex" : "hidden md:flex"
-                        } group/col w-full min-w-0 shrink-0 flex-col rounded-xl transition-[background-color,box-shadow] duration-200 md:w-[300px] md:[background:var(--col-bg)] xl:w-auto xl:min-w-[240px] xl:flex-1`}
-                        style={
-                          {
-                            "--col-bg": isDropTarget
-                              ? theme.soft
-                              : dragCardId && draggedIdx < 0
-                                ? `${theme.soft}80`
-                                : UI.column,
-                            boxShadow: isDropTarget
-                              ? `0 0 0 2px ${theme.color}`
-                              : dragCardId && draggedIdx < 0
-                                ? `0 0 0 1.5px ${theme.color}55`
-                                : undefined,
-                          } as CSSProperties
-                        }
-                      >
-                        <div
-                          className="hidden h-1 rounded-t-xl md:block"
-                          style={{ background: theme.color }}
-                          aria-hidden
-                        />
-                        {/* Column header (phones use the tab bar above instead) */}
-                        <div className="hidden items-center justify-between gap-2 px-3 pt-3 pb-2 md:flex">
-                          {renamingList === listName ? (
-                            <form
-                              onSubmit={(e) => handleRenameList(e, listName)}
-                              className="flex flex-1 gap-1.5"
-                            >
-                              <input
-                                type="text"
-                                value={renameValue}
-                                onChange={(e) => setRenameValue(e.target.value)}
-                                onBlur={() => setRenamingList(null)}
-                                onKeyDown={(e) => e.key === "Escape" && setRenamingList(null)}
-                                className="w-full rounded-md border-2 border-[#388BFF] bg-white px-2 py-1 text-sm font-semibold text-[#09090B] outline-none"
-                                autoFocus
-                              />
-                            </form>
-                          ) : (
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span
-                                className="h-2.5 w-2.5 shrink-0 rounded-full"
-                                style={{ background: theme.color }}
-                              />
-                              <div className="group/title relative min-w-0">
-                                <h2
-                                  onDoubleClick={() => {
-                                    if (combined) return; // lists belong to one board
-                                    setRenamingList(listName);
-                                    setRenameValue(listName);
-                                  }}
-                                  title={combined ? listName : `${listName} · Double-click to rename`}
-                                  className="-mx-1 cursor-text truncate rounded-md px-1 py-0.5 text-xs font-semibold uppercase tracking-wider transition-colors duration-150 group-hover/title:bg-white/80"
-                                  style={{ color: theme.text }}
-                                >
-                                  {listName}
-                                </h2>
-                                <span
-                                  role="tooltip"
-                                  className="pointer-events-none absolute top-full left-0 z-30 mt-2 -translate-y-1 scale-95 whitespace-nowrap rounded-lg bg-[#18181B] px-2.5 py-1.5 text-[11px] font-medium normal-case tracking-normal text-white opacity-0 shadow-lg transition-all duration-150 ease-out group-hover/title:translate-y-0 group-hover/title:scale-100 group-hover/title:opacity-100"
-                                >
-                                  <span
-                                    aria-hidden
-                                    className="absolute -top-1 left-3 h-2 w-2 rotate-45 bg-[#18181B]"
-                                  />
-                                  <span className="relative">{listName}</span>
-                                </span>
-                              </div>
-                              <motion.span
-                                key={columnCards.length}
-                                initial={{ scale: 1.4 }}
-                                animate={{ scale: 1 }}
-                                className="rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums"
-                                style={{ background: "white", color: theme.text }}
-                              >
-                                {columnCards.length}
-                              </motion.span>
-                              {isDoneCol && columnCards.length > 0 && (
-                                <CheckCircle2 size={16} style={{ color: theme.color }} />
-                              )}
-                            </div>
-                          )}
-
-                          <div className="flex items-center gap-0.5 opacity-70 transition group-hover/col:opacity-100">
-                            {columnCards.length > 0 && !combined && (
-                              <button
-                                type="button"
-                                draggable
-                                onDragStart={(e) => handleListDragStart(e, listName)}
-                                onDragEnd={handleDragEnd}
-                                title={`Drag onto another column to move all ${columnCards.length} issues`}
-                                aria-label={`Move all issues in ${listName}`}
-                                className="hidden h-7 cursor-grab items-center gap-1 rounded-md px-1.5 text-xs font-semibold text-[#52525B] transition hover:bg-white active:cursor-grabbing md:flex"
-                              >
-                                <GripVertical size={15} />
-                                <span className="hidden 2xl:inline">Move all</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAddingInList(listName);
-                                setNewTitle("");
-                              }}
-                              title={`Add issue to ${listName}`}
-                              aria-label={`Add issue to ${listName}`}
-                              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#52525B] transition hover:bg-white"
-                            >
-                              <Plus size={16} />
-                            </button>
-                            {!combined && !(DEFAULT_LISTS as readonly string[]).includes(listName) && (
-                              <button
-                                type="button"
-                                disabled={saving}
-                                onClick={() => {
-                                  const msg =
-                                    columnCards.length > 0
-                                      ? `Delete custom list "${listName}"? Its ${columnCards.length} task(s) will be moved to "${lists[0]}".`
-                                      : `Delete custom list "${listName}"?`;
-                                  if (window.confirm(msg)) {
-                                    void mutateBoard({ action: "delete_list", name: listName });
-                                  }
-                                }}
-                                title={`Delete list "${listName}"`}
-                                aria-label={`Delete list ${listName}`}
-                                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#C9372C] transition hover:bg-[#FFECEB] disabled:opacity-50"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <AnimatePresence>
-                          {isDropTarget && dragSourceList && dragSourceList !== listName && (
-                            <motion.div
-                              initial={{ opacity: 0, height: 0 }}
-                              animate={{ opacity: 1, height: "auto" }}
-                              exit={{ opacity: 0, height: 0 }}
-                              className="mx-2 mb-2 overflow-hidden"
-                            >
-                              <div
-                                className="rounded-lg border-2 border-dashed bg-white/70 px-3 py-3 text-center text-sm font-semibold"
-                                style={{ borderColor: theme.color, color: theme.text }}
-                              >
-                                Drop to move every issue from &ldquo;{dragSourceList}&rdquo;
-                              </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-
-                        {/* Cards */}
-                        <div className="flex min-h-[72px] flex-col gap-2.5 pb-1 md:gap-2 md:px-2">
-                          <AnimatePresence initial={false}>
-                            {columnCards.map((card, cardIdx) => (
-                              <BoardCardTile
-                                key={card.id}
-                                card={card}
-                                cardKey={cardKeyMap.get(card.id) || ""}
-                                projectName={combined ? boardNameOfCard.get(card.id) : undefined}
-                                today={today}
-                                isDone={isDoneCol}
-                                index={cardIdx}
-                                draggable={staff || card.clientEditable !== false}
-                                isDragging={dragCardId === card.id}
-                                showDropLine={false}
-                                dropLine={
-                                  slotIndex === cardIdx
-                                    ? "before"
-                                    : slotIndex === columnCards.length && cardIdx === columnCards.length - 1
-                                      ? "after"
-                                      : null
-                                }
-                                dropColor={theme.color}
-                                columnColor={theme.color}
-                                onOpen={() => openCard(card.id)}
-                                footerAction={
-                                  (staff || card.clientEditable !== false) && !card.archived ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setMoveSheetCardId(card.id);
-                                      }}
-                                      onKeyDown={(e) => e.stopPropagation()}
-                                      aria-label={`Move ${cardKeyMap.get(card.id) || "issue"} to another list`}
-                                      className="flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#E4E4E7] bg-[#FAFAFA] px-2 text-[11px] font-semibold text-[#52525B] transition active:scale-95 md:hidden"
-                                    >
-                                      <ArrowRightLeft size={12} />
-                                      Move
-                                    </button>
-                                  ) : undefined
-                                }
-                                onDragStart={(e) => handleCardDragStart(e, card.id)}
-                                onDragEnd={handleDragEnd}
-                                onDragOver={(e) => {
-                                  if (!dragCardId) return;
-                                  e.preventDefault();
-                                  if (dragCardId === card.id) {
-                                    if (dragSlot) setDragSlot(null); // over itself: it wouldn't move
-                                    return;
-                                  }
-                                  // Top half: slot before this card. Bottom half: after it.
-                                  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                                  const index = cardIdx + (e.clientY > r.top + r.height / 2 ? 1 : 0);
-                                  if (dragSlot?.list !== listName || dragSlot.index !== index) {
-                                    setDragSlot({ list: listName, index });
-                                  }
-                                }}
-                                onDrop={dropHere}
-                              />
-                            ))}
-                          </AnimatePresence>
-                          {columnCards.length === 0 && slotIndex === 0 && (
-                            <div aria-hidden className="pointer-events-none flex items-center">
-                              <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#18181B] bg-white" />
-                              <span className="h-[3px] flex-1 rounded-full bg-[#18181B]" />
-                              <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#18181B] bg-white" />
-                            </div>
-                          )}
-
-                          {columnCards.length === 0 && addingInList !== listName && (
-                            <motion.div
-                              initial={{ opacity: 0 }}
-                              animate={{ opacity: 1 }}
-                              className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-[#E4E4E7] px-3 py-6 text-center"
-                            >
-                              <Inbox size={22} className="text-[#B3B9C4]" />
-                              <p className="mt-1.5 text-sm text-[#71717A]">
-                                {filtersActive ? (
-                                  "No matching issues"
-                                ) : (
-                                  <>
-                                    <span className="md:hidden">No issues here yet</span>
-                                    <span className="hidden md:inline">Drop issues here</span>
-                                  </>
-                                )}
-                              </p>
-                            </motion.div>
-                          )}
-                        </div>
-
-                        {/* Quick add */}
-                        <div className="py-2 md:p-2">
-                          <AnimatePresence mode="wait" initial={false}>
-                            {addingInList === listName ? (
-                              <motion.form
-                                key="form"
-                                initial={{ opacity: 0, y: 6 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                exit={{ opacity: 0, y: 6 }}
-                                onSubmit={(e) => {
-                                  e.preventDefault();
-                                  if (!newTitle.trim()) return;
-                                  startCreateIn(listName);
-                                }}
-                                className="space-y-2"
-                              >
-                                <textarea
-                                  value={newTitle}
-                                  onChange={(e) => setNewTitle(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" && !e.shiftKey) {
-                                      e.preventDefault();
-                                      if (!newTitle.trim()) return;
-                                      startCreateIn(listName);
-                                    }
-                                    if (e.key === "Escape") setAddingInList(null);
-                                  }}
-                                  placeholder="Enter title, then edit details…"
-                                  rows={2}
-                                  className="w-full resize-none rounded-lg border-2 border-[#388BFF] bg-white px-3 py-2 text-sm text-[#09090B] shadow-sm outline-none placeholder:text-[#A1A1AA]"
-                                  autoFocus
-                                />
-                                <div className="flex items-center gap-2">
-                                  <button
-                                    type="submit"
-                                    disabled={!newTitle.trim()}
-                                    className="cursor-pointer rounded-lg bg-[#18181B] px-3.5 py-1.5 text-sm font-semibold text-white transition-all duration-150 hover:-translate-y-0.5 hover:bg-[#27272A] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-                                  >
-                                    Continue →
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setAddingInList(null);
-                                      setNewTitle("");
-                                    }}
-                                    aria-label="Cancel"
-                                    className="cursor-pointer rounded-lg p-1.5 text-[#52525B] transition hover:bg-[#E4E4E7]"
-                                  >
-                                    <X size={18} />
-                                  </button>
-                                  <span className="ml-auto hidden text-xs text-[#71717A] sm:inline">
-                                    Enter for details
-                                  </span>
-                                </div>
-                              </motion.form>
-                            ) : (
-                              <motion.button
-                                key="btn"
-                                type="button"
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                exit={{ opacity: 0 }}
-                                onClick={() => {
-                                  setAddingInList(listName);
-                                  setNewTitle("");
-                                }}
-                                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-medium text-[#52525B] transition hover:bg-[#E4E4E7]/70 hover:text-[#09090B]"
-                              >
-                                <Plus size={17} />
-                                Create issue
-                              </motion.button>
-                            )}
-                          </AnimatePresence>
-                        </div>
-                      </motion.section>
-                    );
-                  })}
-
-                </div>
-              </LayoutGroup>
-
-              <QuickMoveDock
-                active={Boolean(dragCardId)}
+              <BoardColumns
                 lists={lists}
-                currentList={
-                  dragCardId
-                    ? scopeCards.find((c) => c.id === dragCardId)?.list ?? null
-                    : null
-                }
-                getTheme={listTheme}
-                onMoveTo={(targetList) => {
-                  if (!dragCardId) return;
-                  const cardId = dragCardId;
-                  handleDragEnd();
-                  if (!canMoveTo(cardId, targetList)) return;
-                  optimisticMoveCard(cardId, targetList);
-                  void mutateCard({ action: "move", cardId, list: targetList });
+                cards={visibleCards}
+                scopeCards={scopeCards}
+                boardCards={board.cards}
+                clientBoards={clientBoards}
+                combined={combined}
+                doneList={doneList}
+                today={today}
+                staff={staff}
+                saving={saving}
+                filtersActive={filtersActive}
+                cardKeys={cardKeyMap}
+                boardNames={boardNameOfCard}
+                mobileList={mobileList}
+                onMobileList={setMobileList}
+                onOpenCard={openCard}
+                onMoveCard={moveCard}
+                onMoveAll={moveAll}
+                onMoveSheet={setMoveSheetCardId}
+                onRenameList={renameList}
+                onDeleteList={(name) => mutateBoard({ action: "delete_list", name })}
+                onCreateIn={(list, title) => {
+                  setNewTitle(title);
+                  startCreateIn(list);
                 }}
               />
 
@@ -2813,114 +2282,7 @@ export default function ClientBoardPage() {
                 />
               </button>
               <div className={`${mobileActivityOpen ? "grid" : "hidden"} grid-cols-1 gap-5 md:grid lg:grid-cols-12`}>
-                {/* Activity */}
-                <Panel className="lg:col-span-7">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E4E7] pb-3">
-                    <div className="flex items-center gap-2">
-                      <IconBadge color="#18181B" soft="#F4F4F5">
-                        <Activity size={17} />
-                      </IconBadge>
-                      <h2 className="text-sm font-semibold text-[#09090B]">Activity</h2>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setBoardActivityNewest((v) => !v)}
-                      className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-[#52525B] transition hover:bg-[#F4F4F5]"
-                    >
-                      {boardActivityNewest ? "Newest first ↓" : "Oldest first ↑"}
-                    </button>
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    {(
-                      [
-                        { id: "all", label: "All", icon: <Layers size={15} /> },
-                        {
-                          id: "comments",
-                          label: `Comments (${totalBoardComments})`,
-                          icon: <MessageSquare size={15} />,
-                        },
-                        { id: "history", label: "History", icon: <History size={15} /> },
-                      ] as const
-                    ).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setBoardActivityTab(t.id)}
-                        className={`relative flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                          boardActivityTab === t.id
-                            ? "text-white"
-                            : "bg-[#F4F4F5] text-[#52525B] hover:bg-[#E4E4E7]"
-                        }`}
-                      >
-                        {boardActivityTab === t.id && (
-                          <motion.span
-                            layoutId="activity-pill"
-                            transition={SPRING}
-                            className="absolute inset-0 rounded-full bg-[#09090B]"
-                          />
-                        )}
-                        <span className="relative">{t.icon}</span>
-                        <span className="relative">{t.label}</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div
-                    className="mt-3 max-h-96 space-y-2 overflow-y-auto overscroll-contain pr-1"
-                    data-lenis-prevent
-                  >
-                    {filteredBoardActivity.length === 0 ? (
-                      <EmptyState icon={<Activity size={22} />} text="No activity in this tab yet." />
-                    ) : (
-                      filteredBoardActivity.slice(0, 40).map((item, i) => (
-                        <motion.button
-                          key={`${boardActivityTab}-${item.id}`}
-                          type="button"
-                          initial={{ opacity: 0, x: -6 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          transition={{ delay: Math.min(i, 12) * 0.02 }}
-                          onClick={() => setSelectedCardId(item.cardId)}
-                          className="group flex w-full cursor-pointer items-start gap-3 rounded-lg border border-[#E4E4E7] bg-[#FAFAFA]/60 px-3 py-2.5 text-left transition hover:border-[#A1A1AA] hover:bg-white"
-                        >
-                          <Avatar name={item.actorName} size={28} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center justify-between gap-1.5">
-                              <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                <span className="font-semibold text-[#09090B]">{item.actorName}</span>
-                                <span className="rounded border border-[#E4E4E7] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#52525B]">
-                                  {item.kind === "comment"
-                                    ? item.isReply
-                                      ? "Replied"
-                                      : "Comment"
-                                    : "Update"}
-                                </span>
-                                <span className="rounded bg-[#F4F4F5] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#09090B]">
-                                  {item.cardKey}
-                                </span>
-                                <span className="truncate text-[#71717A] group-hover:text-[#52525B]">
-                                  {item.cardTitle}
-                                </span>
-                              </div>
-                              <span className="shrink-0 text-[11px] tabular-nums text-[#71717A]">
-                                {formatTime(item.timestamp)}
-                              </span>
-                            </div>
-                            <p
-                              className={`mt-1.5 whitespace-pre-wrap text-xs leading-relaxed ${
-                                item.kind === "comment"
-                                  ? "rounded-md border border-[#E4E4E7] bg-white px-2.5 py-1.5 text-[#09090B]"
-                                  : "text-[#52525B]"
-                              }`}
-                            >
-                              {item.text}
-                            </p>
-                          </div>
-                        </motion.button>
-                      ))
-                    )}
-                  </div>
-                </Panel>
+                <BoardActivity cards={scopeCards} cardKeys={cardKeyMap} onOpen={setSelectedCardId} />
 
                 {/* Right column */}
                 <div className="space-y-5 lg:col-span-5">
@@ -2971,48 +2333,13 @@ export default function ClientBoardPage() {
                     </div>
                   </Panel>
 
-                  <Panel>
-                    <div className="flex items-center gap-2 border-b border-[#E4E4E7] pb-3">
-                      <IconBadge color="#52525B" soft="#F4F4F5">
-                        <Clock size={17} />
-                      </IconBadge>
-                      <h3 className="text-sm font-semibold text-[#09090B]">Upcoming due dates</h3>
-                    </div>
-                    <div className="mt-2 max-h-56 space-y-1 overflow-y-auto overscroll-contain" data-lenis-prevent>
-                      {activeCards.filter((c) => c.dueDate || c.dueLabel).length === 0 ? (
-                        <EmptyState
-                          icon={<Clock size={22} />}
-                          text="No due dates yet. Open any issue to set one."
-                        />
-                      ) : (
-                        activeCards
-                          .filter((c) => c.dueDate || c.dueLabel)
-                          .sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"))
-                          .map((c) => (
-                            <button
-                              key={c.id}
-                              type="button"
-                              onClick={() => setSelectedCardId(c.id)}
-                              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition hover:bg-[#FAFAFA]"
-                            >
-                              <div className="flex min-w-0 items-center gap-2">
-                                <PriorityIcon priority={c.priority} />
-                                <span className="shrink-0 text-xs font-semibold text-[#71717A]">
-                                  {cardKeyMap.get(c.id)}
-                                </span>
-                                <span className="truncate text-sm font-medium text-[#09090B]">{c.title}</span>
-                              </div>
-                              <DueChip
-                                dueDate={c.dueDate}
-                                dueLabel={c.dueLabel}
-                                today={today}
-                                isDone={c.list === doneList}
-                              />
-                            </button>
-                          ))
-                      )}
-                    </div>
-                  </Panel>
+                  <UpcomingDueDates
+                    cards={activeCards}
+                    cardKeys={cardKeyMap}
+                    today={today}
+                    doneList={doneList}
+                    onOpen={setSelectedCardId}
+                  />
                 </div>
               </div>
             </div>
@@ -3135,10 +2462,15 @@ export default function ClientBoardPage() {
                 )}
               </div>
 
-              <div className="hidden rounded-xl border border-[#E4E4E7] bg-white p-5 shadow-sm lg:col-span-8 lg:block">
+              <div
+                className="hidden rounded-xl border border-[#E4E4E7] bg-white p-5 shadow-sm lg:col-span-8 lg:block"
+                // The first issue is shown until one is picked. Working in it picks it, so a new
+                // issue arriving at the top of the list doesn't take its place.
+                onFocusCapture={() => activeIssue && setActiveIssueId(activeIssue.id)}
+              >
                 {activeIssue ? (
                   <CardDetailPanel
-                    key={activeIssue.id + activeIssue.updatedAt}
+                    key={activeIssue.id}
                     card={activeIssue}
                     boardId={board.boardId}
                     clientName={board.clientName}
@@ -4101,7 +3433,7 @@ export default function ClientBoardPage() {
               className="fixed inset-y-0 right-0 z-[60] flex w-full max-w-3xl flex-col overflow-y-auto overscroll-contain border-l border-[#E4E4E7] bg-white p-5 shadow-2xl sm:p-6"
             >
               <CardDetailPanel
-                key={selectedCard.id + selectedCard.updatedAt}
+                key={selectedCard.id}
                 card={selectedCard}
                 boardId={board.boardId}
                 clientName={board.clientName}

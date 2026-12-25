@@ -43,7 +43,8 @@ export interface CardDetailProps {
   userRole: "admin" | "member" | "client";
   saving: boolean;
   onClose?: () => void;
-  onMutate: (payload: Record<string, unknown>) => Promise<void>;
+  /** Saves a change; resolves to false when it could not be saved. */
+  onMutate: (payload: Record<string, unknown>) => Promise<boolean>;
   /** Boards this issue can be moved to (staff only). Shown as a "Board" picker when given with onMoveToBoard. */
   moveTargets?: { boardId: string; clientName: string }[];
   onMoveToBoard?: (toBoardId: string) => Promise<void>;
@@ -286,7 +287,59 @@ const primaryBtn =
 const ghostBtn =
   "cursor-pointer rounded-lg px-3 py-1.5 text-[13px] font-medium text-[#52525B] transition-colors duration-150 hover:bg-[#F4F4F5] hover:text-[#18181B]";
 
-export function CardDetailPanel({
+/**
+ * The issue panel. When someone else changes the open issue, the new version is shown right away,
+ * unless this person has been working in the panel: then nothing they typed is touched and
+ * they choose when to load it. Callers must key it by issue.
+ */
+export function CardDetailPanel(props: CardDetailProps) {
+  const { card, onMutate, saving } = props;
+  const [shown, setShown] = useState(card);
+  const [touched, setTouched] = useState(false);
+
+  const changed = card.updatedAt !== shown.updatedAt;
+  if (card !== shown && (!changed || !touched)) setShown(card);
+
+  function showLatest() {
+    setTouched(false);
+    setShown(card);
+  }
+
+  return (
+    <div onInput={() => setTouched(true)} onClick={() => setTouched(true)}>
+      {changed && touched && !saving && (
+        <div
+          role="status"
+          className="sticky top-0 z-20 mb-4 flex items-center justify-between gap-3 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-4 py-2.5 text-[13px] text-[#1E40AF]"
+        >
+          <span>Someone else updated this issue. Loading their changes clears anything you haven&apos;t saved.</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              showLatest();
+            }}
+            className="shrink-0 cursor-pointer rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#1D4ED8]"
+          >
+            Load changes
+          </button>
+        </div>
+      )}
+      <CardDetailContent
+        {...props}
+        key={shown.updatedAt}
+        card={shown}
+        onMutate={async (payload) => {
+          const saved = await onMutate(payload);
+          if (saved) setTouched(false); // the panel starts fresh from what was saved
+          return saved;
+        }}
+      />
+    </div>
+  );
+}
+
+function CardDetailContent({
   card,
   boardId,
   clientName,

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionFromCookies } from "@/lib/client-auth";
-import { DEFAULT_LISTS, listAllBoards, listAllUsersForAdmin } from "@/lib/client-storage";
+import { DEFAULT_LISTS, boardsStamp, listAllBoards, listAllUsersForAdmin } from "@/lib/client-storage";
 
 export async function GET() {
   const session = await getSessionFromCookies();
@@ -78,6 +78,7 @@ export async function GET() {
         name: session.name,
         role: session.role,
       },
+      stamp: boardsStamp(allBoards),
       boards: boardSummaries,
       archivedBoards,
       tickets,
