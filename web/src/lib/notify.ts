@@ -8,8 +8,10 @@ import {
   StoredUser,
   insertInAppNotifications,
   listNotificationUsers,
+  userCanAccessBoard,
 } from "@/lib/client-storage";
 import { isSmtpConfigured, sendEmail } from "@/lib/mailer";
+import { isStaff } from "@/lib/roles";
 
 /**
  * Board notifications: always stored in the in-app feed (the bell), and also
@@ -189,7 +191,19 @@ function emailText(input: NotifyInput, r: Rendered, url: string): string {
 }
 
 function emailHtml(input: NotifyInput, r: Rendered, url: string): string {
-  const key = issueKey(input.board, input.card.id);
+  return emailLayout(r, {
+    url,
+    button: "Open issue",
+    label: issueKey(input.board, input.card.id),
+    title: input.card.title,
+    context: `${input.board.clientName} · ${input.card.list}`,
+  });
+}
+
+function emailLayout(
+  r: Rendered,
+  about: { url: string; button: string; label: string; title: string; context: string }
+): string {
   const quoteBlock = r.quote
     ? `<blockquote style="margin:14px 0;padding:10px 14px;border-left:3px solid #E4E4E7;background:#FAFAFA;color:#3F3F46;font-size:13px;line-height:1.5;border-radius:0 8px 8px 0;">${escapeHtml(r.quote).replace(/\n/g, "<br/>")}</blockquote>`
     : "";
@@ -199,12 +213,12 @@ function emailHtml(input: NotifyInput, r: Rendered, url: string): string {
         <p style="margin:0 0 6px;font-size:12px;font-weight:600;color:#71717A;text-transform:uppercase;letter-spacing:0.05em;">SoftSolutionsAI</p>
         <h2 style="margin:0 0 8px;font-size:17px;font-weight:600;color:#09090B;">${escapeHtml(r.headline)}</h2>
         <p style="margin:0 0 4px;font-size:14px;font-weight:500;color:#18181B;">
-          <span style="font-family:monospace;color:#71717A;">${escapeHtml(key)}</span> &middot; ${escapeHtml(input.card.title)}
+          <span style="font-family:monospace;color:#71717A;">${escapeHtml(about.label)}</span> &middot; ${escapeHtml(about.title)}
         </p>
-        <p style="margin:0;font-size:12px;color:#71717A;">${escapeHtml(input.board.clientName)} &middot; ${escapeHtml(input.card.list)}</p>
+        <p style="margin:0;font-size:12px;color:#71717A;">${escapeHtml(about.context)}</p>
         ${quoteBlock}
         <div style="margin-top:20px;">
-          <a href="${escapeHtml(url)}" style="display:inline-block;background:#18181B;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;padding:10px 16px;border-radius:8px;">Open issue</a>
+          <a href="${escapeHtml(about.url)}" style="display:inline-block;background:#18181B;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;padding:10px 16px;border-radius:8px;">${escapeHtml(about.button)}</a>
         </div>
       </div>
     </div>
@@ -317,5 +331,87 @@ export async function notifyBoardEvent(input: NotifyInput): Promise<void> {
     }
   } catch (err) {
     console.error("Notification error:", err);
+  }
+}
+
+/** Tells team members they were mentioned in a docs page or in a comment on one. Never throws. */
+export async function notifyDocMentions(input: {
+  page: { pageId: string; title: string };
+  space: { name: string; boardId?: string | null };
+  actor: { id: string; name: string };
+  userIds: string[];
+  /** The comment, when that is where the mention is. */
+  comment?: string;
+  origin: string;
+}): Promise<void> {
+  try {
+    const { page, space, actor, comment } = input;
+    const ids = input.userIds.filter((id) => id !== actor.id);
+    if (ids.length === 0) return;
+    // Docs are for the team, whatever ids the text holds.
+    const staff = (await listNotificationUsers(ids, false)).filter((u) => isStaff(u.role));
+    // And some spaces are only for the people on one board.
+    const { boardId } = space;
+    const allowed = await Promise.all(
+      staff.map((u) => !boardId || userCanAccessBoard({ userId: u.id, role: u.role, boardId: u.boardId }, boardId))
+    );
+    const users = staff.filter((_, i) => allowed[i]);
+    if (users.length === 0) return;
+
+    const now = new Date();
+    const url = `${appUrl(input.origin)}/client/docs?page=${encodeURIComponent(page.pageId)}`;
+    const rendered: Rendered = {
+      headline: `${actor.name} mentioned you in ${comment ? "a comment on a docs page" : "a docs page"}`,
+      quote: comment ? truncate(comment, 600) : null,
+    };
+    const html = [
+      `<b>${escapeHtml(rendered.headline)}</b>`,
+      escapeHtml(page.title),
+      ...(rendered.quote ? ["", `<blockquote>${escapeHtml(rendered.quote)}</blockquote>`] : []),
+    ].join("\n");
+    const jobs: Promise<unknown>[] = [];
+    for (const user of users) {
+      const prefs = { ...DEFAULT_NOTIFICATION_PREFS, ...(user.notifications || {}) };
+      if (prefs.telegram && isTelegramConfigured() && user.telegramChatId) {
+        jobs.push(sendTelegram(user.telegramChatId, html, { text: "Open page", url }));
+      }
+      if (prefs.email !== false && isSmtpConfigured() && user.email) {
+        jobs.push(
+          sendEmail({
+            to: user.email,
+            subject: `[Docs] ${rendered.headline} — ${truncate(page.title, 70)}`,
+            text: [rendered.headline, page.title, ...(rendered.quote ? ["", `"${rendered.quote}"`] : []), "", `Open page: ${url}`].join("\n"),
+            html: emailLayout(rendered, { url, button: "Open page", label: "Docs", title: page.title, context: space.name }),
+          })
+        );
+      }
+    }
+    jobs.push(
+      insertInAppNotifications(
+        users.map((user) => ({
+          id: crypto.randomUUID(),
+          userId: user.id,
+          kind: "doc" as const,
+          pageId: page.pageId,
+          boardId: null,
+          cardId: null,
+          commentId: null,
+          issueKey: null,
+          cardTitle: truncate(page.title, 140),
+          boardName: `Docs · ${space.name}`,
+          headline: rendered.headline,
+          quote: rendered.quote ? truncate(rendered.quote, 240) : null,
+          actorName: actor.name,
+          createdAt: now.toISOString(),
+          read: false,
+          expiresAt: new Date(now.getTime() + IN_APP_TTL_MS),
+        }))
+      )
+    );
+    for (const r of await Promise.allSettled(jobs)) {
+      if (r.status === "rejected") console.error("Notification delivery failed:", r.reason);
+    }
+  } catch (err) {
+    console.error("Docs notification error:", err);
   }
 }

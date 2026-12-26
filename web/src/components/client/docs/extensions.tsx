@@ -8,17 +8,20 @@ import { Placeholder } from "@tiptap/extensions";
 import { Markdown } from "@tiptap/markdown";
 import { type NodeViewProps, NodeViewWrapper, ReactNodeViewRenderer } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
+import { PluginKey } from "@tiptap/pm/state";
 import { Suggestion } from "@tiptap/suggestion";
 import type { Node as ProseNode } from "@tiptap/pm/model";
 import { ImagePlus, Trash2 } from "lucide-react";
+import { IssueChip, type MentionItem, PersonChip, findMentions } from "@/components/client/mentions";
 import { type Artifact, ArtifactTile, artifactLine, parseArtifactLine } from "./artifact";
 import type { SlashController } from "./slash-menu";
 
 /*
  * What a docs page can hold. Pages are stored as Markdown (search, history and the Claude tools read it),
- * so every block here says how it is written and read back. Two are our own:
+ * so every block here says how it is written and read back. Three are our own:
  *   panel     "> [!INFO]" followed by quoted lines (the same syntax GitHub uses)
  *   artifact  a line holding only a claude.ai artifact link, see ./artifact
+ *   mention   "[@Name](user:id)" or "[SOFT-2](/client/board?boardId=…&cardId=…)"
  */
 
 export const PANELS = ["info", "note", "success", "warning", "error"] as const;
@@ -151,7 +154,7 @@ export interface SlashItem {
   run: (editor: Editor, range: Range) => void;
 }
 
-const SlashCommands = Extension.create<{ controller: SlashController | null; items: SlashItem[] }>({
+const SlashCommands = Extension.create<{ controller: SlashController<SlashItem> | null; items: SlashItem[] }>({
   name: "slashCommands",
   addOptions: () => ({ controller: null, items: [] }),
   addProseMirrorPlugins() {
@@ -178,12 +181,118 @@ const SlashCommands = Extension.create<{ controller: SlashController | null; ite
   },
 });
 
+type MentionAttrs = { userId: string | null; boardId: string | null; cardId: string | null; label: string };
+
+const USER_MENTION = /^\[@([^\]\n]+)\]\(user:([A-Za-z0-9_-]+)\)/;
+const ISSUE_MENTION = /^\[([A-Z0-9]+-\d+)\]\(\/client\/board\?boardId=([^&)\s]+)&cardId=([^&)\s]+)\)/;
+
+function parseMention(src: string): { raw: string; attrs: MentionAttrs } | null {
+  const user = src.match(USER_MENTION);
+  if (user) return { raw: user[0], attrs: { userId: user[2], boardId: null, cardId: null, label: user[1] } };
+  const issue = src.match(ISSUE_MENTION);
+  if (!issue) return null;
+  try {
+    const [boardId, cardId] = [decodeURIComponent(issue[2]), decodeURIComponent(issue[3])];
+    return { raw: issue[0], attrs: { userId: null, boardId, cardId, label: issue[1] } };
+  } catch {
+    return null;
+  }
+}
+
+function mentionMarkdown({ userId, boardId, cardId, label }: MentionAttrs): string {
+  if (userId) return `[@${label}](user:${userId})`;
+  return `[${label}](/client/board?boardId=${encodeURIComponent(boardId ?? "")}&cardId=${encodeURIComponent(cardId ?? "")})`;
+}
+
+function MentionView({ node, editor }: NodeViewProps) {
+  const { userId, boardId, cardId, label } = node.attrs as MentionAttrs;
+  return (
+    <NodeViewWrapper as="span">
+      {userId ? (
+        <PersonChip>@{label}</PersonChip>
+      ) : (
+        <IssueChip label={label} boardId={boardId ?? ""} cardId={cardId ?? ""} still={editor.isEditable} />
+      )}
+    </NodeViewWrapper>
+  );
+}
+
+const Mention = Node.create<{ controller: SlashController<MentionItem> | null }>({
+  name: "mention",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+
+  addOptions: () => ({ controller: null }),
+  addAttributes: () => ({
+    userId: { default: null, rendered: false },
+    boardId: { default: null, rendered: false },
+    cardId: { default: null, rendered: false },
+    label: { default: "", rendered: false },
+  }),
+  parseHTML: () => [
+    { tag: "span[data-mention]", getAttrs: (el) => parseMention(el.getAttribute("data-mention") ?? "")?.attrs ?? false },
+  ],
+  renderHTML: ({ node }) => {
+    const attrs = node.attrs as MentionAttrs;
+    return ["span", { "data-mention": mentionMarkdown(attrs) }, `${attrs.userId ? "@" : ""}${attrs.label}`];
+  },
+  renderText: ({ node }) => `${node.attrs.userId ? "@" : ""}${node.attrs.label}`,
+  addNodeView: () => ReactNodeViewRenderer(MentionView, { as: "span" }),
+
+  markdownTokenName: "mention",
+  markdownTokenizer: {
+    name: "mention",
+    level: "inline",
+    start: (src) => src.search(/\[(?:@[^\]\n]+\]\(user:|[A-Z0-9]+-\d+\]\(\/client\/board\?)/),
+    tokenize: (src) => {
+      const found = parseMention(src);
+      return found ? { type: "mention", ...found } : undefined;
+    },
+  },
+  parseMarkdown: (token, helpers) => helpers.createNode("mention", token.attrs as MentionAttrs),
+  renderMarkdown: (node) => mentionMarkdown(node.attrs as MentionAttrs),
+
+  addProseMirrorPlugins() {
+    const { controller } = this.options;
+    if (!controller) return [];
+    return [
+      Suggestion<MentionItem, MentionItem>({
+        editor: this.editor,
+        pluginKey: new PluginKey("mention"),
+        char: "@",
+        allow: ({ editor }) => editor.isEditable && !editor.isActive("codeBlock"),
+        items: ({ query }) => findMentions(query),
+        command: ({ editor, range, props }) => {
+          const attrs: MentionAttrs =
+            props.kind === "user"
+              ? { userId: props.user.id, boardId: null, cardId: null, label: props.user.name.replace(/[[\]\n]/g, "") }
+              : { userId: null, boardId: props.issue.boardId, cardId: props.issue.cardId, label: props.issue.key };
+          editor
+            .chain()
+            .focus()
+            .insertContentAt(range, [{ type: "mention", attrs }, { type: "text", text: " " }])
+            .run();
+        },
+        render: () => ({
+          onStart: (p) => controller.show(p.items, p.clientRect?.() ?? null, p.command),
+          onUpdate: (p) => controller.show(p.items, p.clientRect?.() ?? null, p.command),
+          onKeyDown: (p) => controller.key(p.event),
+          onExit: () => controller.hide(),
+        }),
+      }),
+    ];
+  },
+});
+
 /** An empty document's JSON, used when a page has no text yet. */
 export const EMPTY_DOC: JSONContent = { type: "doc", content: [{ type: "paragraph" }] };
 
 export function docExtensions(opts?: {
   onEditArtifact?: EditArtifact;
-  slash?: { controller: SlashController; items: SlashItem[] };
+  slash?: { controller: SlashController<SlashItem>; items: SlashItem[] };
+  mentions?: SlashController<MentionItem>;
   /** Reading: a checkbox was clicked. Return false to undo the click. */
   onTask?: (node: ProseNode, checked: boolean) => boolean;
 }) {
@@ -199,11 +308,12 @@ export function docExtensions(opts?: {
     TableKit.configure({ table: { resizable: false } }),
     Image,
     Panel,
+    Mention.configure({ controller: opts?.mentions ?? null }),
     ArtifactNode.configure({ onEdit: opts?.onEditArtifact ?? null }),
     ...(opts?.slash
       ? [
           Placeholder.configure({
-            placeholder: ({ node }) => (node.type.name === "heading" ? "Heading" : "Write something, or type / to insert"),
+            placeholder: ({ node }) => (node.type.name === "heading" ? "Heading" : "Write something, / to insert, @ to mention"),
           }),
           SlashCommands.configure(opts.slash),
         ]

@@ -14,6 +14,7 @@ import {
   updateBoardWithRetry,
   userCanAccessBoard,
 } from "@/lib/client-storage";
+import { mentionedByName } from "@/lib/mentions";
 import { notifyBoardEvent, type NotifyEvent } from "@/lib/notify";
 
 function makeId(prefix: string): string {
@@ -177,13 +178,7 @@ async function handleCardMutation(request: Request) {
       }
 
       const assignable = await listAssignableUsers(targetBoardId).catch(() => []);
-      const lowerBody = commentBody.toLowerCase();
-      const mentionedUserIds = assignable
-        .filter((u) => {
-          const needle = `@${u.name.trim().toLowerCase()}`;
-          return needle.length > 1 && lowerBody.includes(needle);
-        })
-        .map((u) => u.id);
+      const mentionedUserIds = mentionedByName(commentBody, assignable);
 
       let commentEvent: NotifyEvent | null = null;
       const savedBoard = await updateBoardWithRetry(targetBoardId, (board) => {

@@ -23,10 +23,11 @@ import {
 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ClaudeLogo } from "@/components/client/claude-logo";
+import { type MentionItem, useMentions } from "@/components/client/mentions";
 import { type Artifact, EmbedArtifactDialog, isArtifactUrl, uploadDocImage } from "./artifact";
 import "./doc-prose.css";
 import { EMPTY_DOC, PANELS, type PanelKind, type SlashItem, docExtensions } from "./extensions";
-import { SlashController, SlashMenu } from "./slash-menu";
+import { MentionMenu, SlashController, SlashMenu } from "./slash-menu";
 
 export interface DocHeading {
   level: number;
@@ -131,7 +132,9 @@ export function DocEditor({
 }) {
   const [request, setRequest] = useState<ArtifactRequest | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [controller] = useState(() => new SlashController());
+  const [controller] = useState(() => new SlashController<SlashItem>());
+  const [mentions] = useState(() => new SlashController<MentionItem>());
+  useMentions(); // ready before the first "@"
   const fileId = useId();
   const pickImage = () => document.getElementById(fileId)?.click();
   const started = useRef<string | null>(null);
@@ -156,6 +159,7 @@ export function DocEditor({
     extensions: docExtensions({
       onEditArtifact: (initial, save) => setRequest({ initial, save }),
       slash: { controller, items: slashItems(insertArtifact, pickImage) },
+      mentions,
     }),
     ...content(body),
     autofocus: autoFocus ? "start" : false,
@@ -216,6 +220,7 @@ export function DocEditor({
         <EditorContent editor={editor} className="mt-5" />
       </div>
       <SlashMenu controller={controller} />
+      <MentionMenu controller={mentions} />
       <input
         id={fileId}
         type="file"
@@ -267,6 +272,9 @@ function slashItems(insertArtifact: (e: Editor) => void, pickImage: () => void):
     item("number", "Numbered list", "Steps in order", "ol steps", (e, r) => e.chain().focus().deleteRange(r).toggleOrderedList().run()),
     item("check", "Action items", "Checklist with tick boxes", "todo task checklist", (e, r) =>
       e.chain().focus().deleteRange(r).toggleTaskList().run()
+    ),
+    item("mention", "Mention", "A teammate or an issue, or type @", "person people user task issue at", (e, r) =>
+      e.chain().focus().deleteRange(r).insertContent("@").run()
     ),
     item("table", "Table", "3 columns with a header row", "grid rows columns", (e, r) =>
       e.chain().focus().deleteRange(r).insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()

@@ -4,8 +4,8 @@ import { getDb } from "@/lib/mongodb";
 
 /*
  * Team docs (the portal's wiki): spaces hold a tree of pages. Every save keeps the previous text as a
- * version, so any edit can be looked at again and restored. Staff only (admin + team), enforced by the
- * API routes and the MCP tools, not here.
+ * version, so any edit can be looked at again and restored. Staff only (admin + team), and some spaces
+ * only for one board's people: the API routes and the MCP tools enforce that with docs-access, not here.
  */
 
 export interface DocAuthor {
@@ -17,6 +17,8 @@ export interface DocSpace {
   spaceId: string;
   name: string;
   description: string;
+  /** Set: only for people on this board. Not set: for the whole team. */
+  boardId?: string | null;
   createdBy: DocAuthor;
   createdAt: string;
   archived?: boolean;
@@ -160,9 +162,12 @@ export async function createDocSpace(space: DocSpace): Promise<void> {
   await spaces.insertOne({ ...space });
 }
 
-export async function renameDocSpace(spaceId: string, name: string, description: string): Promise<boolean> {
+export async function updateDocSpace(
+  spaceId: string,
+  next: Pick<DocSpace, "name" | "description" | "boardId">
+): Promise<boolean> {
   const { spaces } = await collections();
-  const res = await spaces.updateOne({ spaceId }, { $set: { name, description } });
+  const res = await spaces.updateOne({ spaceId, archived: { $ne: true } }, { $set: next });
   return res.matchedCount > 0;
 }
 
@@ -181,12 +186,12 @@ export async function archiveDocSpace(spaceId: string, seenPages: number): Promi
   return "deleted";
 }
 
-export async function listDocPageSummaries(spaceId?: string): Promise<DocPageSummary[]> {
+export async function listDocPageSummaries(spaceIds: string[]): Promise<DocPageSummary[]> {
   const { pages } = await collections();
   // Only the start of each text leaves the database, so long pages don't slow the list down.
   const found = await pages
     .aggregate<Omit<DocPageSummary, "excerpt" | "cover"> & { start: string; picture: { match: string } | null }>([
-      { $match: { archived: { $ne: true }, ...(spaceId ? { spaceId } : {}) } },
+      { $match: { archived: { $ne: true }, spaceId: { $in: spaceIds } } },
       { $sort: { createdAt: 1 } },
       {
         $project: {
@@ -347,7 +352,7 @@ export interface DocSearchHit {
 }
 
 /** Case-insensitive search over titles and text. Title matches come first. */
-export async function searchDocPages(query: string, limit = 30): Promise<DocSearchHit[]> {
+export async function searchDocPages(query: string, spaceIds: string[], limit = 30): Promise<DocSearchHit[]> {
   const q = query.trim().slice(0, 100);
   if (!q) return [];
   const { pages } = await collections();
@@ -359,7 +364,7 @@ export async function searchDocPages(query: string, limit = 30): Promise<DocSear
   );
   const found = await pages
     .find(
-      { archived: { $ne: true }, $or: [{ title: re }, { body: re }] },
+      { archived: { $ne: true }, spaceId: { $in: spaceIds }, $or: [{ title: re }, { body: re }] },
       { projection: { _id: 0, pageId: 1, spaceId: 1, title: 1, body: 1, updatedAt: 1 } }
     )
     .limit(200)
@@ -387,12 +392,19 @@ export async function saveDocAsset(asset: DocAsset): Promise<void> {
   await assets.insertOne({ ...asset });
 }
 
-export async function getDocAsset(assetId: string): Promise<{ contentType: string; data: Buffer } | null> {
+export async function getDocAsset(assetId: string): Promise<{ contentType: string; data: Buffer; uploadedBy: string } | null> {
   const { assets } = await collections();
-  const found = await assets.findOne({ assetId }, { projection: { _id: 0, contentType: 1, data: 1 } });
+  const found = await assets.findOne({ assetId }, { projection: { _id: 0, contentType: 1, data: 1, uploadedBy: 1 } });
   if (!found) return null;
   // The driver hands stored binary back as a BSON Binary, not a Buffer.
   const raw = found.data as unknown as { buffer?: Uint8Array } | Buffer;
   const data = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.buffer ?? new Uint8Array());
-  return { contentType: found.contentType, data };
+  return { contentType: found.contentType, data, uploadedBy: found.uploadedBy.id };
+}
+
+/** The spaces of every page that shows an image now or did in an earlier version. */
+export async function listAssetSpaces(assetId: string): Promise<string[]> {
+  const { pages, versions } = await collections();
+  const pageIds = await versions.distinct("pageId", { body: new RegExp(`${escapeRegex(assetId)}(?![A-Za-z0-9_])`) });
+  return pages.distinct("spaceId", { pageId: { $in: pageIds }, archived: { $ne: true } });
 }

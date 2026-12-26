@@ -1,6 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getSessionFromCookies, type SessionUser } from "@/lib/client-auth";
-import { listUserBoards } from "@/lib/client-storage";
+import { listAssignableUsers } from "@/lib/client-storage";
+import { docsFor } from "@/lib/docs-access";
+import { mentionedByName, mentionedInDoc } from "@/lib/mentions";
+import { notifyDocMentions } from "@/lib/notify";
 import { isStaff } from "@/lib/roles";
 import {
   DOC_ASSET_MAX_BYTES,
@@ -16,24 +19,23 @@ import {
   archiveDocSpace,
   getDocAsset,
   getDocPage,
-  getDocSpace,
   getDocVersion,
   listDocPageSummaries,
-  listDocSpaces,
   listDocVersions,
   makeDocId,
   moveDocPage,
-  renameDocSpace,
   saveDocAsset,
   saveDocPage,
   searchDocPages,
   setDocStar,
+  updateDocSpace,
   type DocAuthor,
   type DocPage,
 } from "@/lib/docs-storage";
 
 /*
- * Team docs API. Staff only (admin + team members); clients get 403.
+ * Team docs API. Staff only (admin + team members); clients get 403. Spaces linked to a board someone
+ * isn't on, and everything in them, answer 404 like things that don't exist.
  *   GET  /api/docs                      spaces + page tree (no text)
  *   GET  /api/docs?pageId=…             one page with comments and its version list
  *   GET  /api/docs?pageId=…&version=n   one old version's text
@@ -66,10 +68,11 @@ export async function GET(request: Request) {
     const pageId = searchParams.get("pageId");
     const q = searchParams.get("q");
     const assetId = searchParams.get("asset");
+    const docs = await docsFor(session);
 
     if (assetId) {
       const asset = await getDocAsset(assetId);
-      if (!asset) return bad("Image not found", 404);
+      if (!asset || !(await docs.canSeeAsset(assetId, asset.uploadedBy))) return bad("Image not found", 404);
       return new NextResponse(new Uint8Array(asset.data), {
         headers: {
           "Content-Type": asset.contentType,
@@ -81,36 +84,28 @@ export async function GET(request: Request) {
     }
 
     if (q !== null) {
-      return NextResponse.json({ results: await searchDocPages(q) });
+      return NextResponse.json({ results: await searchDocPages(q, docs.spaceIds) });
     }
 
     if (pageId) {
+      const page = await docs.page(pageId);
+      if (!page) return bad("Page not found. It may have been deleted, or you may not have access to it.", 404);
       const versionParam = searchParams.get("version");
       if (versionParam) {
         const version = await getDocVersion(pageId, Number(versionParam));
         if (!version) return bad("That version doesn't exist", 404);
         return NextResponse.json({ version });
       }
-      const [page, versions] = await Promise.all([getDocPage(pageId), listDocVersions(pageId)]);
-      if (!page) return bad("Page not found. It may have been deleted.", 404);
-      return NextResponse.json({ page: publicPage(page), versions });
+      return NextResponse.json({ page: publicPage(page), versions: await listDocVersions(pageId) });
     }
 
-    // Just the names for the portal sidebar.
-    if (searchParams.has("nav")) {
-      const [spaces, boards] = await Promise.all([listDocSpaces(), listUserBoards(session)]);
-      return NextResponse.json({
-        spaces: spaces.map(({ spaceId, name }) => ({ spaceId, name })),
-        boards: boards.map(({ boardId, clientName }) => ({ boardId, clientName })),
-      });
-    }
-
-    const [spaces, summaries] = await Promise.all([listDocSpaces(), listDocPageSummaries()]);
+    const summaries = await listDocPageSummaries(docs.spaceIds);
     // Who else starred a page is nobody's business: send only whether you did.
     const pages = summaries.map(({ starredBy, ...p }) => ({ ...p, starred: Boolean(starredBy?.includes(session.userId)) }));
     return NextResponse.json({
       user: { id: session.userId, name: session.name, role: session.role },
-      spaces,
+      spaces: docs.spaces,
+      boards: docs.boards,
       pages,
     });
   } catch (err) {
@@ -132,16 +127,41 @@ export async function POST(request: Request) {
   const action = str(body.action);
   const now = new Date().toISOString();
   const me = author(session);
+  let docs: Awaited<ReturnType<typeof docsFor>>;
+  try {
+    docs = await docsFor(session);
+  } catch (err) {
+    console.error(`docs ${action} failed`, err);
+    return bad("Something went wrong. Try again.", 500);
+  }
+  /** Tells the people mentioned who can open the page, once the answer is on its way. */
+  const notifyMentioned = (page: DocPage, userIds: string[], comment?: string) => {
+    if (userIds.length === 0) return;
+    const origin = new URL(request.url).origin;
+    after(async () => {
+      const space = docs.space(page.spaceId);
+      if (space) await notifyDocMentions({ page, space, actor: me, userIds, comment, origin });
+    });
+  };
 
   try {
+    // Every action on a page or space stops here if it isn't one this person may open.
+    if (body.spaceId && !docs.space(str(body.spaceId))) return bad("Space not found", 404);
+    if (body.pageId && !(await docs.page(str(body.pageId)))) {
+      return bad("Page not found. It may have been deleted, or you may not have access to it.", 404);
+    }
+
     switch (action) {
       case "createSpace": {
         const name = str(body.name).trim().slice(0, DOC_SPACE_NAME_MAX);
         if (!name) return bad("Give the space a name");
+        const boardId = str(body.boardId) || null;
+        if (boardId && !docs.boards.some((b) => b.boardId === boardId)) return bad("Board not found", 404);
         const space = {
           spaceId: makeDocId("space"),
           name,
           description: str(body.description).trim().slice(0, 300),
+          boardId,
           createdBy: me,
           createdAt: now,
         };
@@ -149,10 +169,23 @@ export async function POST(request: Request) {
         return NextResponse.json({ space });
       }
 
-      case "renameSpace": {
+      case "updateSpace": {
+        const space = docs.space(str(body.spaceId));
+        if (!space) return bad("Space not found", 404);
+        if (session.role !== "admin" && space.createdBy.id !== session.userId) {
+          return bad("Only an admin or the person who made the space can change it", 403);
+        }
+        const boardId = str(body.boardId) || null;
+        if (boardId && boardId !== space.boardId && !docs.boards.some((b) => b.boardId === boardId)) {
+          return bad("Board not found", 404);
+        }
         const name = str(body.name).trim().slice(0, DOC_SPACE_NAME_MAX);
         if (!name) return bad("Give the space a name");
-        const ok = await renameDocSpace(str(body.spaceId), name, str(body.description).trim().slice(0, 300));
+        const ok = await updateDocSpace(space.spaceId, {
+          name,
+          description: str(body.description).trim().slice(0, 300),
+          boardId,
+        });
         return ok ? NextResponse.json({ ok: true }) : bad("Space not found", 404);
       }
 
@@ -165,7 +198,7 @@ export async function POST(request: Request) {
 
       case "createPage": {
         const spaceId = str(body.spaceId);
-        if (!(await getDocSpace(spaceId))) return bad("Space not found", 404);
+        if (!docs.space(spaceId)) return bad("Space not found", 404);
         const parentId = str(body.parentId) || null;
         if (parentId) {
           const parent = await getDocPage(parentId);
@@ -186,6 +219,7 @@ export async function POST(request: Request) {
           comments: [],
         };
         await createDocPage(page);
+        notifyMentioned(page, mentionedInDoc(page.body));
         return NextResponse.json({ page });
       }
 
@@ -193,6 +227,8 @@ export async function POST(request: Request) {
         const title = str(body.title).trim().slice(0, DOC_TITLE_MAX) || "Untitled";
         const text = str(body.body);
         if (text.length > DOC_BODY_MAX) return bad("This page is too long to save. Split it into sub-pages.");
+        const mentioned = mentionedInDoc(text);
+        const before = mentioned.length ? await getDocPage(str(body.pageId)) : null;
         const res = await saveDocPage(str(body.pageId), Number(body.baseVersion), { title, body: text }, me);
         if (res.status === "missing") return bad("Page not found. It may have been deleted.", 404);
         if (res.status === "conflict") {
@@ -201,6 +237,9 @@ export async function POST(request: Request) {
             { status: 409 }
           );
         }
+        // Only people this edit added: the others already heard.
+        const known = new Set(mentionedInDoc(before?.body ?? ""));
+        notifyMentioned(res.page, mentioned.filter((id) => !known.has(id)));
         return NextResponse.json({ page: publicPage(res.page) });
       }
 
@@ -259,7 +298,15 @@ export async function POST(request: Request) {
         if (text.length > DOC_COMMENT_MAX) return bad("That comment is too long");
         const comment = { id: makeDocId("dcmt"), author: me, body: text, createdAt: now };
         const ok = await addDocComment(str(body.pageId), comment);
-        return ok ? NextResponse.json({ comment }) : bad("Page not found", 404);
+        if (!ok) return bad("Page not found", 404);
+        if (text.includes("@")) {
+          const [page, users] = await Promise.all([
+            getDocPage(str(body.pageId)).catch(() => null),
+            listAssignableUsers().catch(() => []),
+          ]);
+          if (page) notifyMentioned(page, mentionedByName(text, users), text);
+        }
+        return NextResponse.json({ comment });
       }
 
       case "deleteComment": {

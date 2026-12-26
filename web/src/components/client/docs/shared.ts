@@ -1,7 +1,16 @@
 /* Types and small helpers shared by the docs screens (types mirror lib/docs-storage, which is server-only). */
 
 export type Author = { id: string; name: string };
-export type Space = { spaceId: string; name: string; description: string; createdBy: Author; createdAt: string };
+export type Space = {
+  spaceId: string;
+  name: string;
+  description: string;
+  /** Set: only people on this board can open it. */
+  boardId?: string | null;
+  createdBy: Author;
+  createdAt: string;
+};
+export type Board = { boardId: string; clientName: string };
 export type PageSummary = {
   pageId: string;
   spaceId: string;

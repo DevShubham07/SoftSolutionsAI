@@ -154,7 +154,9 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = { telegram: true, e
 export interface InAppNotification {
   id: string;
   userId: string;
-  kind: "created" | "assigned" | "moved" | "comment" | "test";
+  kind: "created" | "assigned" | "moved" | "comment" | "doc" | "test";
+  /** Set when it is about a docs page instead of an issue. */
+  pageId?: string;
   boardId: string | null;
   cardId: string | null;
   commentId: string | null;
@@ -517,6 +519,37 @@ export async function listUserBoardsFull(user: {
     .find({ $or: or, ...NOT_ARCHIVED }, { projection: { _id: 0 } })
     .sort({ clientName: 1 })
     .toArray();
+}
+
+/** Just enough of an issue to mention it. */
+export interface IssueRef {
+  /** As shown in the app: first 4 letters/digits of the boardId + position on the board (e.g. SOFT-2). */
+  key: string;
+  title: string;
+  status: string;
+  boardId: string;
+  boardName: string;
+  cardId: string;
+}
+
+/** Open issues first, then the most recently changed. Archived issues are left out. */
+export async function listIssueRefs(user: Parameters<typeof listUserBoardsFull>[0]): Promise<IssueRef[]> {
+  const boards = await listUserBoardsFull(user);
+  return boards
+    .flatMap((b) => {
+      const prefix = b.boardId.replace(/[^a-z0-9]/gi, "").slice(0, 4).toUpperCase() || "TASK";
+      return (b.cards || []).map((c, i) => ({ c, b, key: `${prefix}-${i + 1}`, done: c.list.toLowerCase() === "done" }));
+    })
+    .filter(({ c }) => !c.archived)
+    .sort((x, y) => Number(x.done) - Number(y.done) || y.c.updatedAt.localeCompare(x.c.updatedAt))
+    .map(({ c, b, key }) => ({
+      key,
+      title: c.title,
+      status: c.list,
+      boardId: b.boardId,
+      boardName: b.clientName,
+      cardId: c.id,
+    }));
 }
 
 type BoardVersion = Pick<BoardData, "boardId" | "version">;

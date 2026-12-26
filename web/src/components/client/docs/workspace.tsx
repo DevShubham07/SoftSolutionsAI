@@ -2,43 +2,34 @@
 
 import {
   BookOpen,
-  ChartColumn,
   ChevronDown,
   ChevronRight,
   Copy,
   FolderInput,
   History,
-  LayoutDashboard,
   Link2,
-  ListTodo,
-  LogOut,
-  Menu,
   MoreHorizontal,
   PencilLine,
   Plus,
   RotateCcw,
-  Search,
-  SquareKanban,
   Star,
   Trash2,
-  X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AdminNav, DocsNavLink, DocsSpacesMenu, SpaceBadge, boardHref, itemClass, setDocsSpacesOpen } from "@/components/client/admin-nav";
-import { Avatar, BoardSkeleton, BrandMark, EmptyState, SidebarHeading, initials } from "@/components/client/board-ui";
-import { ConfirmDialog, CreateDialog, MoveDialog, SpaceDialog } from "@/components/client/docs/dialogs";
+import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { DocsSpacesMenu, SpaceBadge, SpaceLock, itemClass, setDocsSpacesOpen } from "@/components/client/admin-nav";
+import { Avatar, EmptyState } from "@/components/client/board-ui";
+import { ConfirmDialog, CreateDialog, MoveDialog, SpaceDialog, type SpaceFields } from "@/components/client/docs/dialogs";
 import type { DocHeading } from "@/components/client/docs/doc-editor";
 import { DocsHome, PageIcon, SearchResults, SpaceHome } from "@/components/client/docs/home";
 import { CommentsPanel, HistoryPanel, OnThisPage } from "@/components/client/docs/page-parts";
 import {
-  type Me,
   type Page,
   type PageSummary,
   type SearchHit,
+  type Board,
   type Space,
   type Version,
   type VersionMeta,
@@ -51,7 +42,7 @@ import {
   setTask,
 } from "@/components/client/docs/shared";
 import type { DocTemplate } from "@/components/client/docs/templates";
-import { ResizableSidebar } from "@/components/client/resizable-sidebar";
+import { type DocsHandle, type DocsPlace, loadDocsTree, pushDocsUrl, updateDocsPages, useDocsTree, useDocsUrl } from "@/components/client/docs/store";
 import { loginHrefForCurrentPage } from "@/lib/client-links";
 
 // The editor library is large: load it only when a page is opened, not with the docs home.
@@ -64,14 +55,6 @@ const DocEditor = dynamic(() => import("@/components/client/docs/doc-editor").th
   ssr: false,
   loading: TextLoading,
 });
-
-/** The board page's own menu, for team members. */
-const MEMBER_LINKS = [
-  { view: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={15} /> },
-  { view: "kanban", label: "Board", icon: <SquareKanban size={15} /> },
-  { view: "issues", label: "Issues", icon: <ListTodo size={15} /> },
-  { view: "summary", label: "Reports", icon: <ChartColumn size={15} /> },
-];
 
 /** What is being written. `page` is null for a new page, which is only created when it's published. */
 type Draft = {
@@ -88,32 +71,42 @@ type Draft = {
 };
 
 type Dialog =
-  | { kind: "space" }
+  | { kind: "space"; space?: Space }
   | { kind: "create"; spaceId: string; parentId: string | null }
   | { kind: "move" }
   | { kind: "delete" }
   | { kind: "deleteSpace"; space: Space };
 
-// The page reads ?page= and ?space= from the URL, which are only known at request time.
-export default function DocsPage() {
-  return (
-    <Suspense fallback={<BoardSkeleton />}>
-      <DocsWorkspace />
-    </Suspense>
-  );
-}
+const NO_SPACES: Space[] = [];
+const NO_BOARDS: Board[] = [];
+const NO_PAGES: PageSummary[] = [];
 
-function DocsWorkspace() {
-  const router = useRouter();
-  const params = useSearchParams();
-  const currentId = params.get("page");
-  const spaceParam = params.get("space");
+/**
+ * Docs inside the admin console or the board page. That page keeps its header and sidebar; this fills the
+ * main area and draws the spaces and page tree into the sidebar slots it is given.
+ */
+export function DocsWorkspace({
+  query,
+  onQuery,
+  sidebarSlots,
+  onNavigate,
+  handle,
+}: {
+  /** The text in the header's search box. */
+  query: string;
+  onQuery: (q: string) => void;
+  sidebarSlots: (HTMLElement | null)[];
+  /** Closes the phone menu. */
+  onNavigate: () => void;
+  handle: RefObject<DocsHandle | null>;
+}) {
+  const { page: currentId, space: spaceParam } = useDocsUrl();
 
-  const [me, setMe] = useState<Me | null>(null);
-  const [spaces, setSpaces] = useState<Space[]>([]);
-  const [pages, setPages] = useState<PageSummary[]>([]);
-  const [boards, setBoards] = useState<{ boardId: string; clientName: string }[]>([]);
-  const [loadState, setLoadState] = useState<"loading" | "ready" | "forbidden" | "error">("loading");
+  const tree = useDocsTree();
+  const me = tree?.user ?? null;
+  const spaces = tree?.spaces ?? NO_SPACES;
+  const pages = tree?.pages ?? NO_PAGES;
+  const [loadError, setLoadError] = useState<"forbidden" | "error" | null>(null);
 
   const [page, setPage] = useState<Page | null>(null);
   const [versions, setVersions] = useState<VersionMeta[]>([]);
@@ -129,13 +122,11 @@ function DocsWorkspace() {
   const draftIds = useRef(0);
 
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<SearchHit[] | null>(null);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [found, setFound] = useState<{ q: string; hits: SearchHit[] } | null>(null);
+  const results = found && found.q === query.trim() ? found.hits : null;
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [toast, setToast] = useState("");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const flash = useCallback((msg: string) => {
@@ -155,33 +146,26 @@ function DocsWorkspace() {
   }, [dirty]);
 
   const go = useCallback(
-    (to: { page?: string | null; space?: string }) => {
+    (to: DocsPlace) => {
       if (!leaveDraft()) return;
-      setMobileNavOpen(false);
-      setQuery("");
-      setResults(null);
-      const q = to.page ? `?page=${encodeURIComponent(to.page)}` : to.space ? `?space=${encodeURIComponent(to.space)}` : "";
-      router.push(`/client/docs${q}`);
+      onNavigate();
+      onQuery("");
+      pushDocsUrl(to);
+      window.scrollTo({ top: 0 });
     },
-    [router, leaveDraft]
+    [leaveDraft, onNavigate, onQuery]
   );
 
   /* ---------- loading ---------- */
 
   const loadTree = useCallback(async () => {
     try {
-      const data = await api<{ user: Me; spaces: Space[]; pages: PageSummary[] }>();
-      setMe(data.user);
-      setSpaces(data.spaces);
-      setPages(data.pages);
-      setLoadState("ready");
+      await loadDocsTree();
+      setLoadError(null);
     } catch (err) {
       const status = (err as { status?: number }).status;
-      if (status === 401) {
-        window.location.href = loginHrefForCurrentPage();
-        return;
-      }
-      setLoadState(status === 403 ? "forbidden" : "error");
+      if (status === 401) window.location.href = loginHrefForCurrentPage();
+      else setLoadError(status === 403 ? "forbidden" : "error");
     }
   }, []);
 
@@ -206,11 +190,6 @@ function DocsWorkspace() {
   useEffect(() => {
     void (async () => {
       await loadTree();
-    })();
-    void (async () => {
-      // The boards only fill the sidebar: without them Docs still works.
-      const nav = await api<{ boards: { boardId: string; clientName: string }[] }>({ query: "?nav=1" }).catch(() => null);
-      if (nav) setBoards(nav.boards);
     })();
   }, [loadTree]);
 
@@ -261,9 +240,9 @@ function DocsWorkspace() {
     const t = setTimeout(async () => {
       try {
         const data = await api<{ results: SearchHit[] }>({ query: `?q=${encodeURIComponent(q)}` });
-        if (!stale) setResults(data.results);
+        if (!stale) setFound({ q, hits: data.results });
       } catch {
-        if (!stale) setResults([]);
+        if (!stale) setFound({ q, hits: [] });
       }
     }, 220);
     return () => {
@@ -272,17 +251,34 @@ function DocsWorkspace() {
     };
   }, [query]);
 
+  // Enter in the header's search box opens the first result.
+  const firstHit = results?.[0]?.pageId;
   useEffect(() => {
+    if (!firstHit) return;
     const onKey = (e: KeyboardEvent) => {
-      const typing = (e.target as HTMLElement)?.closest("input,textarea,select,[contenteditable='true']");
-      if (e.key === "/" && !typing) {
-        e.preventDefault();
-        searchRef.current?.focus();
-      }
+      if (e.key === "Enter" && (e.target as HTMLElement | null)?.matches?.("input[type='search']")) go({ page: firstHit });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [firstHit, go]);
+
+  // Links lead out of this page: ask about unpublished text first. Links to a docs page open in place.
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      const link = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank" || link.closest("[contenteditable='true']")) return;
+      const url = new URL(link.href, window.location.href);
+      const inDocs = url.origin === window.location.origin && url.pathname === "/client/docs";
+      if (!inDocs && leaveDraft()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (inDocs) go({ page: url.searchParams.get("page"), space: url.searchParams.get("space") });
+    };
+    // On window, so it runs before React's own handlers (Next's Link).
+    window.addEventListener("click", onClick, true);
+    return () => window.removeEventListener("click", onClick, true);
+  }, [leaveDraft, go]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -343,7 +339,7 @@ function DocsWorkspace() {
         flash(draft.page ? "Changes published" : "Page published");
         void loadTree();
         void loadPage(data.page.pageId);
-        if (data.page.pageId !== currentId) router.push(`/client/docs?page=${encodeURIComponent(data.page.pageId)}`);
+        if (data.page.pageId !== currentId) pushDocsUrl({ page: data.page.pageId });
       } catch (err) {
         const e = err as Error & { status?: number; data?: { page?: Page } };
         if (e.status === 409 && e.data?.page) setConflict({ message: e.message, version: e.data.page.version });
@@ -352,7 +348,7 @@ function DocsWorkspace() {
         setSaving(false);
       }
     },
-    [draft, saving, dirty, flash, loadPage, loadTree, router, currentId]
+    [draft, saving, dirty, flash, loadPage, loadTree, currentId]
   );
 
   // Counts ticks that could not be saved, to draw the page again as it really is.
@@ -403,7 +399,7 @@ function DocsWorkspace() {
     setConflict(null);
     setViewing(null);
     setHistoryOpen(false);
-    setQuery("");
+    onQuery("");
     setDraft({ ...d, id: draftIds.current, startTitle: d.title, startBody: d.body, bodyChanged: false });
     window.scrollTo({ top: 0 });
   };
@@ -421,17 +417,19 @@ function DocsWorkspace() {
 
   const startNew = (spaceId: string, parentId: string | null, t: Pick<DocTemplate, "title" | "body">) => {
     setDialog(null);
-    setMobileNavOpen(false);
+    onNavigate();
     startDraft({ page: null, spaceId, parentId, baseVersion: 0, title: t.title, body: t.body });
   };
 
   const askCreate = (spaceId?: string, parentId: string | null = null) => {
     if (!leaveDraft()) return;
-    setMobileNavOpen(false);
+    onNavigate();
     const target = spaceId ?? page?.spaceId ?? spaceParam ?? spaces[0]?.spaceId;
     if (!target) setDialog({ kind: "space" });
     else setDialog({ kind: "create", spaceId: target, parentId });
   };
+
+  useImperativeHandle(handle, () => ({ leave: leaveDraft, go, create: () => askCreate() }));
 
   /* ---------- page actions ---------- */
 
@@ -478,7 +476,7 @@ function DocsWorkspace() {
   async function toggleStar(p: PageSummary) {
     const starred = !p.starred;
     if (await act({ action: "setStar", pageId: p.pageId, starred })) {
-      setPages((all) => all.map((x) => (x.pageId === p.pageId ? { ...x, starred } : x)));
+      updateDocsPages((all) => all.map((x) => (x.pageId === p.pageId ? { ...x, starred } : x)));
     }
   }
 
@@ -492,9 +490,15 @@ function DocsWorkspace() {
     }
   }
 
-  async function createSpace(name: string, description = "") {
+  async function editSpace(spaceId: string, fields: SpaceFields) {
+    if (!(await act({ action: "updateSpace", spaceId, ...fields }, "Space saved"))) return;
+    setDialog(null);
+    void loadTree();
+  }
+
+  async function createSpace(fields: SpaceFields) {
     try {
-      const data = await api<{ space: Space }>({ method: "POST", body: { action: "createSpace", name, description } });
+      const data = await api<{ space: Space }>({ method: "POST", body: { action: "createSpace", ...fields } });
       setDialog(null);
       await loadTree();
       setDocsSpacesOpen(true); // so the new space can be seen
@@ -506,37 +510,8 @@ function DocsWorkspace() {
 
   /* ---------- render ---------- */
 
-  if (loadState === "loading") return <BoardSkeleton />;
-
-  if (loadState === "forbidden" || loadState === "error") {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FAFAFA] p-6">
-        <div className="max-w-sm rounded-xl border border-[#E4E4E7] bg-white p-6 text-center">
-          <BookOpen size={22} className="mx-auto text-[#71717A]" />
-          <h1 className="mt-3 text-lg font-semibold text-[#09090B]">
-            {loadState === "forbidden" ? "Docs are for the team" : "Couldn't load docs"}
-          </h1>
-          <p className="mt-1.5 text-[13px] text-[#52525B]">
-            {loadState === "forbidden"
-              ? "Team docs are only open to admins and team members."
-              : "Check your connection and try again."}
-          </p>
-          <div className="mt-5 flex justify-center gap-2">
-            {loadState === "error" && (
-              <button type="button" className={btnPrimary} onClick={() => void loadTree()}>
-                Try again
-              </button>
-            )}
-            <Link href="/client/board" className={btn}>
-              Back to boards
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   const isAdmin = me?.role === "admin";
+  const boards = tree?.boards ?? NO_BOARDS;
   const showSearch = !draft && query.trim().length > 0;
   const activeSpaceId = draft?.spaceId ?? page?.spaceId ?? current?.spaceId ?? spaceParam;
   const activeSpace = spaces.find((s) => s.spaceId === activeSpaceId);
@@ -597,36 +572,35 @@ function DocsWorkspace() {
     );
   };
 
+  const askSpace = () => {
+    onNavigate();
+    setDialog({ kind: "space" });
+  };
+
   const askDeleteSpace = (space: Space) => {
     if (!leaveDraft()) return;
-    setMobileNavOpen(false);
+    onNavigate();
     setDialog({ kind: "deleteSpace", space });
   };
 
-  /** The docs part of the portal sidebar: starred pages, then each space with its page tree. */
+  /** The docs part of the sidebar: starred pages, then each space with its page tree. */
   const docsNav = (
     <>
-      {starred.length > 0 && (
-        <>
-          <SidebarHeading>Starred pages</SidebarHeading>
-          {starred.map((p) => (
-            <button key={p.pageId} type="button" onClick={() => go({ page: p.pageId })} className={itemClass(false)}>
-              <PageIcon size={13} />
-              <span className="truncate">{p.title || "Untitled"}</span>
-            </button>
-          ))}
-        </>
-      )}
-
       <DocsSpacesMenu
         count={spaces.length}
         action={
-          <button type="button" onClick={() => setDialog({ kind: "space" })} title="New space" aria-label="New space" className={iconBtn}>
+          <button type="button" onClick={askSpace} title="New space" aria-label="New space" className={iconBtn}>
             <Plus size={13} />
           </button>
         }
       >
-        {spaces.length === 0 && <p className="px-2.5 py-1 text-[12px] text-[#71717A]">No spaces yet.</p>}
+        {spaces.length === 0 && <p className="px-2.5 py-1 text-[12px] text-[#71717A]">{tree ? "No spaces yet." : "Loading…"}</p>}
+        {starred.map((p) => (
+          <button key={p.pageId} type="button" title="Starred page" onClick={() => go({ page: p.pageId })} className={itemClass(false)}>
+            <Star size={13} className="shrink-0 fill-[#F59E0B] text-[#F59E0B]" />
+            <span className="truncate">{p.title || "Untitled"}</span>
+          </button>
+        ))}
         {spaces.map((s) => {
           const isActive = s.spaceId === activeSpaceId;
           // The space you're in is open; others open with their arrow.
@@ -662,6 +636,7 @@ function DocsWorkspace() {
                 >
                   <SpaceBadge space={s} />
                   <span className="truncate text-[13px] font-medium text-[#27272A]">{s.name}</span>
+                  <SpaceLock space={s} boards={boards} />
                 </button>
                 {isAdmin && (
                   <button
@@ -697,64 +672,6 @@ function DocsWorkspace() {
     </>
   );
 
-  // The same sidebar as the admin and board pages. Its links leave this page, so ask about unpublished text first.
-  const renderSidebar = () => (
-    <div
-      onClickCapture={(e) => {
-        if (!(e.target as HTMLElement).closest("a") || e.ctrlKey || e.metaKey || e.shiftKey) return;
-        if (!leaveDraft()) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        setMobileNavOpen(false);
-        setQuery("");
-      }}
-    >
-      {me && (
-        <div className="mb-2 flex items-center gap-2.5 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-2.5 py-2">
-          <Avatar name={me.name} size={32} />
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[13px] font-semibold text-[#09090B]">{me.name}</p>
-            <p className="truncate text-[11px] font-medium text-[#71717A]">{isAdmin ? "Administrator" : "Team"}</p>
-          </div>
-        </div>
-      )}
-      {isAdmin ? (
-        <AdminNav activeTab={null} activeBoardId={null} boards={boards} docs={docsNav} />
-      ) : (
-        <>
-          <SidebarHeading>Planning</SidebarHeading>
-          <nav className="space-y-0.5" aria-label="Planning">
-            {MEMBER_LINKS.map((l) => (
-              <Link key={l.view} href={`/client/board?view=${l.view}`} className={itemClass(false)}>
-                <span className="text-[#71717A]">{l.icon}</span>
-                <span className="flex-1 truncate">{l.label}</span>
-              </Link>
-            ))}
-            <DocsNavLink active />
-          </nav>
-          {docsNav}
-          {boards.length > 0 && (
-            <>
-              <SidebarHeading>Your boards</SidebarHeading>
-              <nav className="space-y-0.5" aria-label="Your boards">
-                {boards.map((b) => (
-                  <Link key={b.boardId} href={boardHref(b.boardId)} className={itemClass(false)}>
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-[#E4E4E7] bg-white text-[10px] font-semibold text-[#52525B]">
-                      {initials(b.clientName)}
-                    </span>
-                    <span className="flex-1 truncate">{b.clientName}</span>
-                  </Link>
-                ))}
-              </nav>
-            </>
-          )}
-        </>
-      )}
-    </div>
-  );
-
   const breadcrumb = (spaceId: string, trail: PageSummary[]) => {
     const s = spaces.find((x) => x.spaceId === spaceId);
     const crumb = "max-w-48 cursor-pointer truncate rounded px-1 py-0.5 hover:bg-[#F4F4F5] hover:text-[#09090B]";
@@ -784,7 +701,29 @@ function DocsWorkspace() {
   const draftParent = draft?.parentId ? byId.get(draft.parentId) : undefined;
 
   let main: ReactNode;
-  if (draft) {
+  if (!tree || loadError === "forbidden") {
+    main = loadError ? (
+      <div className="flex flex-col items-center gap-4 py-16">
+        <EmptyState
+          icon={<BookOpen size={18} />}
+          text={
+            loadError === "forbidden"
+              ? "Team docs are only open to admins and team members."
+              : "Couldn't load docs. Check your connection and try again."
+          }
+        />
+        {loadError === "error" && (
+          <button type="button" className={btnPrimary} onClick={() => void loadTree()}>
+            Try again
+          </button>
+        )}
+      </div>
+    ) : (
+      <div className="py-8">
+        <TextLoading />
+      </div>
+    );
+  } else if (draft) {
     main = (
       <div key={draft.id}>
         <div className={`${actionBar} border-transparent`}>
@@ -860,19 +799,24 @@ function DocsWorkspace() {
         {spaceParam && activeSpace ? (
           <SpaceHome
             space={activeSpace}
+            boards={boards}
             pages={pages}
             onOpen={(id) => go({ page: id })}
             onNewPage={() => askCreate(activeSpace.spaceId)}
+            onEdit={
+              isAdmin || activeSpace.createdBy.id === me?.id ? () => setDialog({ kind: "space", space: activeSpace }) : undefined
+            }
             onDelete={isAdmin ? () => askDeleteSpace(activeSpace) : undefined}
           />
         ) : (
           <DocsHome
             spaces={spaces}
+            boards={boards}
             pages={pages}
             onOpen={(id) => go({ page: id })}
             onOpenSpace={(id) => go({ space: id })}
             onNewSpace={() => setDialog({ kind: "space" })}
-            onQuickSpace={(name) => void createSpace(name)}
+            onQuickSpace={(name) => void createSpace({ name, description: "", boardId: null })}
           />
         )}
       </div>
@@ -1067,111 +1011,17 @@ function DocsWorkspace() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[15px] text-[#09090B]">
-      <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-[#E4E4E7] bg-white px-3 sm:px-5">
-        <button
-          type="button"
-          onClick={() => setMobileNavOpen(true)}
-          aria-label="Open menu"
-          className="-ml-1 flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#52525B] transition hover:bg-[#F4F4F5] lg:hidden"
-        >
-          <Menu size={18} />
-        </button>
-        <div className="shrink-0">
-          <BrandMark area={isAdmin ? "Admin console" : "Team workspace"} />
-        </div>
-        <div className="mx-auto flex min-w-0 max-w-xl flex-1 items-center gap-2">
-          <label className="relative flex min-w-0 flex-1 items-center">
-            <Search size={15} className="pointer-events-none absolute left-3 text-[#71717A]" />
-            <input
-              ref={searchRef}
-              type="search"
-              value={query}
-              disabled={Boolean(draft)}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setResults(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") setQuery("");
-                if (e.key === "Enter" && results?.length) go({ page: results[0].pageId });
-              }}
-              placeholder="Search docs"
-              aria-label="Search docs"
-              className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-white pr-3 pl-9 text-[16px] text-[#09090B] outline-none transition placeholder:text-[#71717A] hover:bg-[#FAFAFA] focus:border-[#18181B] disabled:opacity-50 sm:text-[13px]"
-            />
-          </label>
-          <button type="button" className={`${btnPrimary} shrink-0`} onClick={() => askCreate()} aria-label="Create a page">
-            <Plus size={15} /> <span className="hidden sm:inline">Create</span>
-          </button>
-        </div>
-        {me && (
-          <Link
-            href="/client/profile"
-            title={`${me.name}, ${isAdmin ? "Administrator" : "Team"}`}
-            onClick={(e) => !leaveDraft() && e.preventDefault()}
-            className="hidden rounded-full md:block"
-          >
-            <Avatar name={me.name} size={30} />
-          </Link>
-        )}
-        <button
-          type="button"
-          title="Sign out"
-          aria-label="Sign out"
-          onClick={async () => {
-            if (!leaveDraft()) return;
-            await fetch("/api/login", { method: "DELETE", credentials: "same-origin" }).catch(() => {});
-            router.replace("/client");
-          }}
-          className="hidden h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[#52525B] transition hover:bg-[#FFECEB] hover:text-[#C9372C] sm:flex"
-        >
-          <LogOut size={17} />
-        </button>
-      </header>
-
-      <div className="flex flex-1 flex-col lg:flex-row">
-        <ResizableSidebar>{renderSidebar()}</ResizableSidebar>
-
-        <AnimatePresence>
-          {mobileNavOpen && (
-            <div className="fixed inset-0 z-50 lg:hidden">
-              <motion.div
-                className="absolute inset-0 bg-[#09090B]/40 backdrop-blur-[2px]"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setMobileNavOpen(false)}
-              />
-              <motion.aside
-                role="dialog"
-                aria-modal="true"
-                aria-label="Docs navigation"
-                className="absolute inset-y-0 left-0 flex w-[min(18rem,85vw)] flex-col bg-white shadow-2xl"
-                initial={{ x: "-100%" }}
-                animate={{ x: 0 }}
-                exit={{ x: "-100%" }}
-                transition={{ type: "spring", stiffness: 380, damping: 36 }}
-              >
-                <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#E4E4E7] px-3">
-                  <BrandMark area={isAdmin ? "Admin console" : "Team workspace"} />
-                  <button type="button" onClick={() => setMobileNavOpen(false)} aria-label="Close menu" className={iconBtn}>
-                    <X size={18} />
-                  </button>
-                </div>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
-                  {renderSidebar()}
-                </div>
-              </motion.aside>
-            </div>
-          )}
-        </AnimatePresence>
-
-        <main className="min-w-0 flex-1 px-4 sm:px-8">{main}</main>
-      </div>
+    <div className="text-[15px] text-[#09090B]">
+      {sidebarSlots.map((slot, i) => slot && <Fragment key={i}>{createPortal(docsNav, slot)}</Fragment>)}
+      {main}
 
       {dialog?.kind === "space" && (
-        <SpaceDialog onClose={() => setDialog(null)} onCreate={(name, description) => void createSpace(name, description)} />
+        <SpaceDialog
+          space={dialog.space}
+          boards={boards}
+          onClose={() => setDialog(null)}
+          onSave={(fields) => (dialog.space ? editSpace(dialog.space.spaceId, fields) : createSpace(fields))}
+        />
       )}
       {dialog?.kind === "create" && (
         <CreateDialog

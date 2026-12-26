@@ -82,7 +82,10 @@ import { usePortalTitle } from "@/lib/use-portal-title";
 import { DescriptionEditor } from "@/components/client/description-editor";
 import { loginHrefForCurrentPage } from "@/lib/client-links";
 import { buildBoardClaudePrompt } from "@/lib/claude-prompt";
-import { AdminNav, DocsNavLink, DocsSpacesNav, boardHref } from "@/components/client/admin-nav";
+import { AdminNav, DocsNavButton, DocsSpacesNav } from "@/components/client/admin-nav";
+import { DocsWorkspace } from "@/components/client/docs/lazy";
+import { useIssueLinks } from "@/components/client/mentions";
+import { type DocsHandle, type DocsPlace, clearDocsTree, pushDocsUrl } from "@/components/client/docs/store";
 import type { AssignableUser, BoardCard } from "@/lib/client-storage";
 
 const DEFAULT_LISTS = ["To do", "In progress", "In review", "Done"] as const;
@@ -108,7 +111,8 @@ interface BoardResponse {
   } | null;
 }
 
-type BoardView = "dashboard" | "kanban" | "issues" | "summary";
+const BOARD_VIEWS = ["dashboard", "kanban", "issues", "summary", "docs"] as const;
+type BoardView = (typeof BOARD_VIEWS)[number];
 
 function getGreeting(): string {
   const hr = new Date().getHours();
@@ -243,6 +247,12 @@ export default function ClientBoardPage() {
   }, [mobileNavOpen]);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  // Docs open in place of the main area; they draw their page tree into the sidebar (desktop and phone menu).
+  const docsHandle = useRef<DocsHandle | null>(null);
+  const [docsSlot, setDocsSlot] = useState<HTMLElement | null>(null);
+  const [docsDrawerSlot, setDocsDrawerSlot] = useState<HTMLElement | null>(null);
+  const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
+
   useEffect(() => {
     if (!data?.user?.role) return;
     const prefix =
@@ -333,7 +343,7 @@ export default function ClientBoardPage() {
       const json = (await res.json()) as BoardResponse;
       if (!stillWanted()) return;
       if (!json.board) {
-        setView("dashboard");
+        setView((v) => (v === "docs" ? v : "dashboard")); // docs need no board
       }
       setLoadError(null);
       setData((prev) => keepUnchanged(prev, json));
@@ -366,12 +376,13 @@ export default function ClientBoardPage() {
     }
     void (async () => {
       if (initialScope === "board") setBoardScope("board");
-      if (initialView && ["dashboard", "kanban", "issues", "summary"].includes(initialView)) {
+      if (initialView && BOARD_VIEWS.includes(initialView)) {
         setView(initialView);
       } else if (initialBoard) {
         setView("kanban");
       }
       const loaded = await loadBoard(initialBoard);
+      if (initialView === "docs" && loaded && !isStaff(loaded.user.role)) setView("dashboard");
       if (initialCreate && loaded?.board) {
         setCreateList(loaded.board.lists[0] || "To do");
         setShowCreateModal(true);
@@ -392,6 +403,10 @@ export default function ClientBoardPage() {
     const params = new URLSearchParams(window.location.search);
     params.set("boardId", data.board.boardId);
     params.set("view", view);
+    if (view !== "docs") {
+      params.delete("page");
+      params.delete("space");
+    }
     if (boardScope === "board") params.set("scope", "board");
     else params.delete("scope");
     if (selectedCardId) params.set("cardId", selectedCardId);
@@ -421,6 +436,14 @@ export default function ClientBoardPage() {
     lastPushRef.current = Date.now();
   }, [data?.board?.boardId, data?.user.role, view, selectedCardId, boardScope]);
 
+  // Issues mentioned in comments and docs open here.
+  useIssueLinks(async (boardId, cardId) => {
+    if (boardId !== data?.board?.boardId) await loadBoard(boardId);
+    setHighlightCommentId(null);
+    setSelectedCardId(cardId);
+    setActiveIssueId(cardId);
+  });
+
   // Browser Back/Forward: show the page the URL now names.
   const currentBoardIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -433,6 +456,8 @@ export default function ClientBoardPage() {
       if (state?.portal === "floor") {
         // Reached the bottom of the portal's history: stay, on the Dashboard.
         params.set("view", "dashboard");
+        params.delete("page");
+        params.delete("space");
         params.delete("cardId");
         params.delete("commentId");
         window.history.pushState({ portal: "entry" }, "", `${window.location.pathname}?${params.toString()}`);
@@ -444,7 +469,8 @@ export default function ClientBoardPage() {
       }
       lastPushRef.current = Date.now(); // the URL is already right: don't push for the state below
       const nextView = params.get("view") as BoardView | null;
-      if (nextView && ["dashboard", "kanban", "issues", "summary"].includes(nextView)) setView(nextView);
+      if (nextView && BOARD_VIEWS.includes(nextView)) setView(nextView);
+      setSearch(""); // the box searches docs on one side and issues on the other
       setBoardScope(params.get("scope") === "board" ? "board" : "all");
       const cardId = params.get("cardId");
       setSelectedCardId(cardId);
@@ -531,6 +557,7 @@ export default function ClientBoardPage() {
         e.preventDefault();
         searchRef.current?.focus();
       } else if (e.key.toLowerCase() === "c") {
+        if (new URLSearchParams(window.location.search).get("view") === "docs") return;
         e.preventDefault();
         setShowCreateModal(true);
       }
@@ -775,8 +802,32 @@ export default function ClientBoardPage() {
     if (!(await saveMove({ action: "bulk_move", sourceList, targetList }))) setData(before);
   }
 
+  /** Call before showing another view. False when the person wants to keep writing their docs page. */
+  function leaveDocs(): boolean {
+    if (view !== "docs") return true;
+    if (docsHandle.current && !docsHandle.current.leave()) return false;
+    setSearch("");
+    return true;
+  }
+
+  function openDocs(place: DocsPlace = {}) {
+    if (view === "docs") {
+      docsHandle.current?.go(place);
+      return;
+    }
+    pushDocsUrl(place, { view: "docs" });
+    setSelectedCardId(null);
+    setHighlightCommentId(null);
+    setClientPane(null);
+    setSearch("");
+    setView("docs");
+    window.scrollTo({ top: 0 });
+  }
+
   async function handleLogout() {
+    if (!leaveDocs()) return;
     await fetch("/api/login", { method: "DELETE", credentials: "same-origin" });
+    clearDocsTree();
     router.replace("/client");
   }
 
@@ -797,7 +848,8 @@ export default function ClientBoardPage() {
     [data, boardScope, view]
   );
   // The box updates at once; filtering the cards may follow a moment later.
-  const q = useDeferredValue(search).trim().toLowerCase();
+  // In Docs the search box looks through docs pages, not issues.
+  const q = useDeferredValue(view === "docs" ? "" : search).trim().toLowerCase();
   const userId = data?.user.id;
   const visibleCards = useMemo(
     () =>
@@ -821,7 +873,7 @@ export default function ClientBoardPage() {
   );
 
   // Tab title follows who is signed in: Admin Console, Team Workspace or Client Portal.
-  usePortalTitle(data?.user.role, data?.board?.clientName);
+  usePortalTitle(data?.user.role, view === "docs" ? "Docs" : data?.board?.clientName);
 
   if (loading) {
     return <BoardSkeleton />;
@@ -893,6 +945,7 @@ export default function ClientBoardPage() {
   const teamDashboard = staff && !isAdmin && hasBoard && view === "dashboard";
   // ...and their own Reports (My report + reports across their boards).
   const teamReports = staff && !isAdmin && hasBoard && view === "summary";
+  const docsOpen = staff && view === "docs";
   const roleLabel = ROLE_LABEL[user.role] ?? user.role;
 
   // Admins and multi-board clients move between boards in place; the URL follows so refresh preserves state.
@@ -1032,8 +1085,8 @@ export default function ClientBoardPage() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search issues, keys, people…"
-              aria-label="Search issues"
+              placeholder={docsOpen ? "Search docs" : "Search issues, keys, people…"}
+              aria-label={docsOpen ? "Search docs" : "Search issues"}
               className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-9 pr-9 text-[13px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:border-[#D4D4D8] hover:bg-white focus:border-[#18181B] focus:bg-white"
             />
             <kbd className="pointer-events-none absolute right-3 hidden rounded border border-[#E4E4E7] bg-white px-1.5 text-xs font-semibold text-[#71717A] sm:block">
@@ -1054,7 +1107,18 @@ export default function ClientBoardPage() {
             <Search size={18} />
             {search && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#2563EB]" />}
           </button>
-          {hasBoard && (
+          {docsOpen && (
+              <button
+                type="button"
+                onClick={() => docsHandle.current?.create()}
+                title="Write a new docs page"
+                className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#18181B] px-3.5 text-[13px] font-medium text-white shadow-xs transition-colors hover:bg-[#27272A]"
+              >
+                <Plus size={15} strokeWidth={2} />
+                <span className="hidden sm:inline">New page</span>
+              </button>
+          )}
+          {hasBoard && !docsOpen && (
             <>
               <button
                 type="button"
@@ -1110,6 +1174,7 @@ export default function ClientBoardPage() {
 
           <NotificationsMenu
             onOpenNotification={async (n) => {
+              if (n.pageId) return openDocs({ page: n.pageId });
               if (!n.boardId || !n.cardId) return;
               await loadBoard(n.boardId);
               setSelectedCardId(n.cardId);
@@ -1159,7 +1224,7 @@ export default function ClientBoardPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => e.key === "Escape" && setMobileSearchOpen(false)}
-                  placeholder="Search issues, keys, people…"
+                  placeholder={docsOpen ? "Search docs" : "Search issues, keys, people…"}
                   aria-label="Search"
                   className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-9 pr-3 text-[16px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] focus:border-[#18181B] focus:bg-white sm:text-[13px]"
                 />
@@ -1179,7 +1244,13 @@ export default function ClientBoardPage() {
       {/* ========================= SIDEBAR + MAIN ========================= */}
       <div className="flex flex-1 flex-col lg:flex-row">
         {(() => {
-          const renderSidebar = (closeNav: () => void) => (
+          const renderSidebar = (closeNav: () => void, docsSlotRef: (el: HTMLElement | null) => void) => {
+            const goToDocs = (spaceId?: string) => {
+              openDocs({ space: spaceId });
+              closeNav();
+            };
+            const docsSection = docsOpen ? <div ref={docsSlotRef} /> : <DocsSpacesNav onOpen={goToDocs} />;
+            return (
             <>
             {/* Project / Workspace Board Switcher */}
             {isAdmin ? (
@@ -1211,9 +1282,13 @@ export default function ClientBoardPage() {
             {isAdmin && (
               <AdminNav
                 activeTab={null}
-                activeBoardId={board.boardId}
+                activeBoardId={docsOpen ? null : board.boardId}
                 boards={availableBoards}
+                docsActive={docsOpen}
+                onOpenDocs={() => goToDocs()}
+                docsSection={docsSection}
                 onSelectBoard={(id) => {
+                  if (!leaveDocs()) return;
                   setView("kanban");
                   switchBoard(id);
                   closeNav();
@@ -1235,7 +1310,7 @@ export default function ClientBoardPage() {
                     disabled={locked}
                     title={locked ? "Assign a board to unlock" : undefined}
                     onClick={() => {
-                      if (locked) return;
+                      if (locked || !leaveDocs()) return;
                       setView(item.id);
                       closeNav();
                     }}
@@ -1261,9 +1336,8 @@ export default function ClientBoardPage() {
                   </button>
                 );
               })}
-              {staff && <DocsNavLink onClick={closeNav} />}
+              {staff && <DocsNavButton active={docsOpen} onClick={() => goToDocs()} />}
             </nav>
-            {staff && <DocsSpacesNav onClick={closeNav} />}
 
             <SidebarHeading>Progress</SidebarHeading>
             {(() => {
@@ -1282,6 +1356,7 @@ export default function ClientBoardPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (!leaveDocs()) return;
                     setPaneSearch("");
                     setClientPane((p) => (p === "completed" ? null : "completed"));
                     closeNav();
@@ -1324,12 +1399,14 @@ export default function ClientBoardPage() {
                 </div>
                 <div className="space-y-0.5">
                   {availableBoards.map((b) => {
-                    const active = b.boardId === board.boardId;
+                    const active = !docsOpen && b.boardId === board.boardId;
                     return (
                       <button
                         key={b.boardId}
                         type="button"
                         onClick={() => {
+                                if (!leaveDocs()) return;
+                                if (docsOpen) setView("kanban");
                                 setBoardScope("board");
                                 switchBoard(b.boardId);
                                 closeNav();
@@ -1362,11 +1439,13 @@ export default function ClientBoardPage() {
                 </div>
               </>
             )}
+            {!isAdmin && staff && docsSection}
             </>
-          );
+            );
+          };
           return (
             <>
-              <ResizableSidebar>{renderSidebar(() => {})}</ResizableSidebar>
+              <ResizableSidebar>{renderSidebar(() => {}, setDocsSlot)}</ResizableSidebar>
 
               <AnimatePresence>
                 {mobileNavOpen && (
@@ -1401,7 +1480,7 @@ export default function ClientBoardPage() {
                         </button>
                       </div>
                       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
-                        {renderSidebar(() => setMobileNavOpen(false))}
+                        {renderSidebar(closeMobileNav, setDocsDrawerSlot)}
                       </div>
                     </motion.aside>
                   </div>
@@ -1411,7 +1490,18 @@ export default function ClientBoardPage() {
           );
         })()}
 
-        <main className="min-w-0 flex-1 p-4 sm:p-6">
+        {docsOpen && (
+          <main className="min-w-0 flex-1 bg-white px-4 sm:px-8">
+            <DocsWorkspace
+              query={search}
+              onQuery={setSearch}
+              sidebarSlots={[docsSlot, docsDrawerSlot]}
+              onNavigate={closeMobileNav}
+              handle={docsHandle}
+            />
+          </main>
+        )}
+        <main className={docsOpen ? "hidden" : "min-w-0 flex-1 p-4 sm:p-6"}>
           {/* Breadcrumb + title */}
           <div className={`mb-4 flex items-end justify-between gap-3 sm:mb-5 sm:flex-wrap ${teamDashboard ? "hidden" : ""}`}>
             <div className="min-w-0">

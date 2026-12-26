@@ -3,6 +3,7 @@
 import { History, MessageSquare, Trash2, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Avatar } from "@/components/client/board-ui";
+import { MentionText, MentionTextarea } from "@/components/client/mentions";
 import type { DocHeading } from "./doc-editor";
 import { type Me, type Page, type VersionMeta, ago, api, btnPrimary, iconBtn } from "./shared";
 
@@ -137,7 +138,9 @@ export function CommentsPanel({
                 <span className="font-semibold text-[#09090B]">{c.author.name}</span>
                 <span className="ml-1.5 text-[#71717A]">{ago(c.createdAt)}</span>
               </p>
-              <p className="mt-0.5 text-[14px] whitespace-pre-wrap break-words text-[#27272A]">{c.body}</p>
+              <p className="mt-0.5 text-[14px] whitespace-pre-wrap break-words text-[#27272A]">
+                <MentionText body={c.body} />
+              </p>
             </div>
             {(me?.role === "admin" || me?.id === c.author.id) && (
               <button
@@ -161,15 +164,10 @@ export function CommentsPanel({
         ))}
       </ul>
       <form onSubmit={submit} className="mt-3">
-        <textarea
+        <MentionTextarea
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void submit(e);
-          }}
-          placeholder="Add a comment…"
-          aria-label="Add a comment"
-          rows={2}
+          onChange={setText}
+          placeholder="Add a comment… Type @ to mention a person or an issue"
           className="w-full resize-y rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-2 text-[16px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] focus:border-[#18181B] focus:bg-white sm:text-[13px]"
         />
         <button type="submit" className={`${btnPrimary} mt-2`} disabled={!text.trim() || busy}>

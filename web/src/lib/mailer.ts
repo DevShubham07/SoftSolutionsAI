@@ -59,15 +59,47 @@ export async function verifySmtpConnection(): Promise<void> {
   await transporter.verify();
 }
 
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * One comment can email many people at once, but providers cap the rate (Resend: 10 a second for the
+ * whole account). Starting at most 5 a second leaves room for other server instances.
+ */
+const SEND_GAP_MS = 200;
+let nextSendAt = 0;
+
+async function waitForTurn(): Promise<void> {
+  const now = Date.now();
+  const at = Math.max(now, nextSendAt);
+  nextSendAt = at + SEND_GAP_MS;
+  if (at > now) await wait(at - now);
+}
+
+/** "Try again later" (a 4xx SMTP reply): the email was not accepted, so sending again can't duplicate it. */
+function isTemporaryRefusal(err: unknown): boolean {
+  const code = (err as { responseCode?: number } | null)?.responseCode ?? 0;
+  return code >= 400 && code < 500;
+}
+
+const RETRY_AFTER_MS = [1000, 3000];
+
 export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
   const { transporter, from } = getTransporter();
-  const info = await transporter.sendMail({
-    from,
-    to: input.to,
-    subject: input.subject,
-    text: input.text,
-    html: input.html,
-  });
+  const send = async () => {
+    await waitForTurn();
+    return transporter.sendMail({ from, to: input.to, subject: input.subject, text: input.text, html: input.html });
+  };
+  let info = null;
+  for (const delay of RETRY_AFTER_MS) {
+    try {
+      info = await send();
+      break;
+    } catch (err) {
+      if (!isTemporaryRefusal(err)) throw err;
+      await wait(delay);
+    }
+  }
+  info ??= await send();
   const preview = nodemailer.getTestMessageUrl(info);
   const previewUrl = typeof preview === "string" ? preview : null;
   if (previewUrl) {
