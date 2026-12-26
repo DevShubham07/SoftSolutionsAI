@@ -83,11 +83,15 @@ import {
   ADMIN_TAB_META,
   ADMIN_TABS,
   AdminNav,
+  DocsSpacesNav,
   type AdminTab,
   adminTabHref,
   boardHref,
   isAdminTab,
 } from "@/components/client/admin-nav";
+import { DocsWorkspace } from "@/components/client/docs/lazy";
+import { useIssueLinks } from "@/components/client/mentions";
+import { type DocsHandle, type DocsPlace, clearDocsTree, pushDocsUrl } from "@/components/client/docs/store";
 import type { AdminUserSummary, BoardCard } from "@/lib/client-storage";
 
 type Priority = "Low" | "Medium" | "High" | "Urgent";
@@ -155,7 +159,8 @@ type BoardAction =
   | { kind: "archive"; boardId: string; clientName: string; totalCards: number }
   | { kind: "delete"; boardId: string; clientName: string; totalCards: number; totalComments: number };
 
-type NavTab = AdminTab;
+type NavTab = AdminTab | "docs";
+const isNavTab = (value: string | null): value is NavTab => value === "docs" || isAdminTab(value);
 
 type AttentionReason = "new" | "unassigned" | "overdue";
 
@@ -270,6 +275,11 @@ export default function AdminPanelPage() {
   const [paneSearch, setPaneSearch] = useState("");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  // Docs open in place of the main area; they draw their page tree into the sidebar (desktop and phone menu).
+  const docsHandle = useRef<DocsHandle | null>(null);
+  const [docsSlot, setDocsSlot] = useState<HTMLElement | null>(null);
+  const [docsDrawerSlot, setDocsDrawerSlot] = useState<HTMLElement | null>(null);
+  const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
   // Quick filter inside a project's detail pane: "done" | "open" | "overdue" | "list:<name>".
   // Stored with its project id so it resets automatically when another project is opened.
   const [paneFilterState, setPaneFilterState] = useState<{ projectId: string; key: string } | null>(
@@ -308,7 +318,7 @@ export default function AdminPanelPage() {
 
   // The open tab lives in the URL (?tab=…) so every admin screen can be linked to,
   // bookmarked, and navigated with the browser Back/Forward buttons.
-  const selectTab = useCallback((tab: NavTab) => {
+  const selectTab = useCallback((tab: AdminTab) => {
     setActiveTab(tab);
     setDashboardPane(null);
     setPaneProjectId(null);
@@ -347,11 +357,12 @@ export default function AdminPanelPage() {
       if (tabParam === "kanban") {
         setActiveTab("tasks");
         setIssuesView("board");
-      } else if (isAdminTab(tabParam)) {
+      } else if (isNavTab(tabParam)) {
         setActiveTab(tabParam);
       } else {
         setActiveTab("dashboard");
       }
+      setSearch(""); // the box searches docs on one side and issues on the other
       setDashboardPane(null);
       setPaneProjectId(null);
       setSelectedTicketKey(null);
@@ -468,6 +479,12 @@ export default function AdminPanelPage() {
     setLoading(false);
   }, [router, loadGuard]);
 
+  // Issues mentioned in comments and docs open here.
+  useIssueLinks((boardId, cardId) => {
+    setHighlightCommentId(null);
+    setSelectedTicketKey(`${boardId}:${cardId}`);
+  });
+
   // Issues that other people create, move or edit show up on their own.
   useLiveChanges({ boardId: null, stamp: data?.stamp, busy: saving, reload: loadOverview });
 
@@ -482,7 +499,7 @@ export default function AdminPanelPage() {
       if (initialTab === "kanban") {
         setActiveTab("tasks");
         setIssuesView("board");
-      } else if (isAdminTab(initialTab)) {
+      } else if (isNavTab(initialTab)) {
         setActiveTab(initialTab);
       }
       if (initialBoard && initialCard) {
@@ -642,8 +659,32 @@ export default function AdminPanelPage() {
     }
   }
 
+  /** Call before showing another tab. False when the person wants to keep writing their docs page. */
+  function leaveDocs(): boolean {
+    if (activeTab !== "docs") return true;
+    if (docsHandle.current && !docsHandle.current.leave()) return false;
+    setSearch("");
+    return true;
+  }
+
+  function openDocs(place: DocsPlace = {}) {
+    if (activeTab === "docs") {
+      docsHandle.current?.go(place);
+      return;
+    }
+    pushDocsUrl(place, { tab: "docs" });
+    setActiveTab("docs");
+    setDashboardPane(null);
+    setPaneProjectId(null);
+    setSelectedTicketKey(null);
+    setSearch("");
+    window.scrollTo({ top: 0 });
+  }
+
   async function handleLogout() {
+    if (!leaveDocs()) return;
     await fetch("/api/login", { method: "DELETE", credentials: "same-origin" });
+    clearDocsTree();
     router.replace("/client");
   }
 
@@ -761,7 +802,9 @@ export default function AdminPanelPage() {
     count: navCounts[id],
   }));
 
+  const docsOpen = activeTab === "docs";
   const pageTitle: Record<NavTab, string> = {
+    docs: "Docs",
     dashboard: `${getGreeting()}, ${data.user.name.split(" ")[0]}`,
     projects: "Boards",
     tasks: "All issues",
@@ -948,7 +991,7 @@ export default function AdminPanelPage() {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search issues, keys, clients…"
+              placeholder={docsOpen ? "Search docs" : "Search issues, keys, clients…"}
               aria-label="Search"
               className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-9 pr-9 text-[13px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] hover:border-[#D4D4D8] hover:bg-white focus:border-[#18181B] focus:bg-white"
             />
@@ -970,6 +1013,17 @@ export default function AdminPanelPage() {
             <Search size={18} />
             {search && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[#2563EB]" />}
           </button>
+          {docsOpen && (
+              <button
+                type="button"
+                onClick={() => docsHandle.current?.create()}
+                title="Write a new docs page"
+                className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#18181B] px-3.5 text-[13px] font-medium text-white shadow-xs transition-colors hover:bg-[#27272A]"
+              >
+                <Plus size={15} strokeWidth={2} />
+                <span className="hidden sm:inline">New page</span>
+              </button>
+          )}
           <OpenInClaudeMenu
             onOpenMcp={() => setShowMcpModal(true)}
             getPrompt={() =>
@@ -983,6 +1037,7 @@ export default function AdminPanelPage() {
 
           <NotificationsMenu
             onOpenNotification={async (n) => {
+              if (n.pageId) return openDocs({ page: n.pageId });
               if (!n.boardId || !n.cardId) return;
               await loadOverview();
               setSelectedTicketKey(`${n.boardId}:${n.cardId}`);
@@ -1030,7 +1085,7 @@ export default function AdminPanelPage() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   onKeyDown={(e) => e.key === "Escape" && setMobileSearchOpen(false)}
-                  placeholder="Search issues, keys, clients…"
+                  placeholder={docsOpen ? "Search docs" : "Search issues, keys, clients…"}
                   aria-label="Search"
                   className="h-9 w-full rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] pl-9 pr-3 text-[16px] text-[#09090B] outline-none transition placeholder:text-[#A1A1AA] focus:border-[#18181B] focus:bg-white sm:text-[13px]"
                 />
@@ -1050,7 +1105,12 @@ export default function AdminPanelPage() {
       <div className="flex flex-1 flex-col lg:flex-row">
         {/* ============================ SIDEBAR ============================ */}
         {(() => {
-          const renderSidebar = (closeNav: () => void) => (
+          const renderSidebar = (closeNav: () => void, docsSlotRef: (el: HTMLElement | null) => void) => {
+            const goToDocs = (spaceId?: string) => {
+              openDocs({ space: spaceId });
+              closeNav();
+            };
+            return (
             <>
             <div className="mb-2 flex items-center gap-2.5 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-2.5 py-2">
               <Avatar name={data.user.name} size={32} />
@@ -1063,11 +1123,15 @@ export default function AdminPanelPage() {
               </div>
             </div>
           <AdminNav
-            activeTab={activeTab}
+            activeTab={activeTab === "docs" ? null : activeTab}
             activeBoardId={null}
+            docsActive={docsOpen}
+            onOpenDocs={() => goToDocs()}
+            docsSection={docsOpen ? <div ref={docsSlotRef} /> : <DocsSpacesNav onOpen={goToDocs} />}
             boards={data.boards}
             counts={navCounts}
             onSelectTab={(tab) => {
+                  if (!leaveDocs()) return;
                   selectTab(tab);
                   closeNav();
                 }}
@@ -1085,6 +1149,7 @@ export default function AdminPanelPage() {
           <button
             type="button"
             onClick={() => {
+              if (!leaveDocs()) return;
               setPaneSearch("");
               setPaneProjectId(null);
               setDashboardPane((p) => (p === "completed" ? null : "completed"));
@@ -1112,10 +1177,11 @@ export default function AdminPanelPage() {
             </p>
           </button>
             </>
-          );
+            );
+          };
           return (
             <>
-              <ResizableSidebar>{renderSidebar(() => {})}</ResizableSidebar>
+              <ResizableSidebar>{renderSidebar(() => {}, setDocsSlot)}</ResizableSidebar>
 
               <AnimatePresence>
                 {mobileNavOpen && (
@@ -1150,7 +1216,7 @@ export default function AdminPanelPage() {
                         </button>
                       </div>
                       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3" data-lenis-prevent>
-                        {renderSidebar(() => setMobileNavOpen(false))}
+                        {renderSidebar(closeMobileNav, setDocsDrawerSlot)}
                       </div>
                     </motion.aside>
                   </div>
@@ -1161,7 +1227,18 @@ export default function AdminPanelPage() {
         })()}
 
         {/* ============================ MAIN ============================ */}
-        <main className="min-w-0 flex-1 p-4 sm:p-6">
+        {docsOpen && (
+          <main className="min-w-0 flex-1 bg-white px-4 sm:px-8">
+            <DocsWorkspace
+              query={search}
+              onQuery={setSearch}
+              sidebarSlots={[docsSlot, docsDrawerSlot]}
+              onNavigate={closeMobileNav}
+              handle={docsHandle}
+            />
+          </main>
+        )}
+        <main className={docsOpen ? "hidden" : "min-w-0 flex-1 p-4 sm:p-6"}>
           <div
             className={`mb-4 flex flex-col gap-3 border-b border-[#E4E4E7] pb-4 sm:flex-row sm:items-end sm:justify-between ${
               activeTab === "dashboard" ? "hidden" : ""

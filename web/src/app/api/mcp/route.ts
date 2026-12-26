@@ -84,6 +84,7 @@ const SERVER_INSTRUCTIONS = [
   "Team docs (a wiki of spaces and pages, team and admin only): list_docs, get_doc, create_doc, update_doc.",
   "Page text is Markdown. Before update_doc, call get_doc and pass its version as baseVersion; send the whole new text, not a diff.",
   "Docs pages also support Markdown tables, '- [ ]' checklists, and coloured panels: a line '> [!INFO]' (or NOTE, SUCCESS, WARNING, ERROR) followed by '> ' lines. The page title is separate, so don't repeat it as a heading.",
+  "Docs pages can mention issues as [SOFT-2](/client/board?boardId=…&cardId=…) and people as [@Name](user:id): keep existing ones unchanged when you edit a page.",
   "To show a Claude artifact in a page, put its link alone on a line as [Title](https://claude.ai/artifact/…); the page shows it as a card that opens it on claude.ai.",
 ].join(" ");
 

@@ -1,6 +1,8 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { getSessionFromCookies, type SessionUser } from "@/lib/client-auth";
-import { listUserBoards } from "@/lib/client-storage";
+import { listAssignableUsers } from "@/lib/client-storage";
+import { mentionedByName, mentionedInDoc } from "@/lib/mentions";
+import { notifyDocMentions } from "@/lib/notify";
 import { isStaff } from "@/lib/roles";
 import {
   DOC_ASSET_MAX_BYTES,
@@ -96,15 +98,6 @@ export async function GET(request: Request) {
       return NextResponse.json({ page: publicPage(page), versions });
     }
 
-    // Just the names for the portal sidebar.
-    if (searchParams.has("nav")) {
-      const [spaces, boards] = await Promise.all([listDocSpaces(), listUserBoards(session)]);
-      return NextResponse.json({
-        spaces: spaces.map(({ spaceId, name }) => ({ spaceId, name })),
-        boards: boards.map(({ boardId, clientName }) => ({ boardId, clientName })),
-      });
-    }
-
     const [spaces, summaries] = await Promise.all([listDocSpaces(), listDocPageSummaries()]);
     // Who else starred a page is nobody's business: send only whether you did.
     const pages = summaries.map(({ starredBy, ...p }) => ({ ...p, starred: Boolean(starredBy?.includes(session.userId)) }));
@@ -132,6 +125,15 @@ export async function POST(request: Request) {
   const action = str(body.action);
   const now = new Date().toISOString();
   const me = author(session);
+  /** Tells the people mentioned, once the answer is on its way. */
+  const notifyMentioned = (page: DocPage, userIds: string[], comment?: string) => {
+    if (userIds.length === 0) return;
+    const origin = new URL(request.url).origin;
+    after(async () => {
+      const space = await getDocSpace(page.spaceId).catch(() => null);
+      await notifyDocMentions({ page, spaceName: space?.name ?? "Docs", actor: me, userIds, comment, origin });
+    });
+  };
 
   try {
     switch (action) {
@@ -186,6 +188,7 @@ export async function POST(request: Request) {
           comments: [],
         };
         await createDocPage(page);
+        notifyMentioned(page, mentionedInDoc(page.body));
         return NextResponse.json({ page });
       }
 
@@ -193,6 +196,8 @@ export async function POST(request: Request) {
         const title = str(body.title).trim().slice(0, DOC_TITLE_MAX) || "Untitled";
         const text = str(body.body);
         if (text.length > DOC_BODY_MAX) return bad("This page is too long to save. Split it into sub-pages.");
+        const mentioned = mentionedInDoc(text);
+        const before = mentioned.length ? await getDocPage(str(body.pageId)) : null;
         const res = await saveDocPage(str(body.pageId), Number(body.baseVersion), { title, body: text }, me);
         if (res.status === "missing") return bad("Page not found. It may have been deleted.", 404);
         if (res.status === "conflict") {
@@ -201,6 +206,9 @@ export async function POST(request: Request) {
             { status: 409 }
           );
         }
+        // Only people this edit added: the others already heard.
+        const known = new Set(mentionedInDoc(before?.body ?? ""));
+        notifyMentioned(res.page, mentioned.filter((id) => !known.has(id)));
         return NextResponse.json({ page: publicPage(res.page) });
       }
 
@@ -259,7 +267,15 @@ export async function POST(request: Request) {
         if (text.length > DOC_COMMENT_MAX) return bad("That comment is too long");
         const comment = { id: makeDocId("dcmt"), author: me, body: text, createdAt: now };
         const ok = await addDocComment(str(body.pageId), comment);
-        return ok ? NextResponse.json({ comment }) : bad("Page not found", 404);
+        if (!ok) return bad("Page not found", 404);
+        if (text.includes("@")) {
+          const [page, users] = await Promise.all([
+            getDocPage(str(body.pageId)).catch(() => null),
+            listAssignableUsers().catch(() => []),
+          ]);
+          if (page) notifyMentioned(page, mentionedByName(text, users), text);
+        }
+        return NextResponse.json({ comment });
       }
 
       case "deleteComment": {

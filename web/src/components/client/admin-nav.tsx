@@ -2,8 +2,10 @@
 
 import { BookOpen, ChartColumn, ChevronDown, ChevronRight, FolderKanban, LayoutDashboard, ListTodo, Plus, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useId, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useId, useSyncExternalStore } from "react";
 import { SidebarHeading, initials } from "@/components/client/board-ui";
+import { preloadDocs } from "@/components/client/docs/lazy";
+import { loadDocsTree, useDocsTree } from "@/components/client/docs/store";
 
 export type AdminTab = "dashboard" | "tasks" | "projects" | "reports" | "teams";
 
@@ -38,8 +40,10 @@ interface AdminNavProps {
   onSelectBoard?: (boardId: string) => void;
   onCreateBoard?: () => void;
   onInviteBoard?: (board: { boardId: string; clientName: string }) => void;
-  /** The docs page passes its own spaces and page tree; elsewhere the spaces are listed as links. */
-  docs?: ReactNode;
+  docsActive: boolean;
+  onOpenDocs: () => void;
+  /** The docs spaces, shown under the boards. */
+  docsSection: ReactNode;
 }
 
 export const itemClass = (active: boolean) =>
@@ -58,7 +62,9 @@ export function AdminNav({
   onSelectBoard,
   onCreateBoard,
   onInviteBoard,
-  docs,
+  docsActive,
+  onOpenDocs,
+  docsSection,
 }: AdminNavProps) {
   return (
     <>
@@ -100,10 +106,8 @@ export function AdminNav({
             </Link>
           );
         })}
-        <DocsNavLink active={Boolean(docs)} />
+        <DocsNavButton active={docsActive} onClick={onOpenDocs} />
       </nav>
-
-      {docs ?? <DocsSpacesNav />}
 
       <div className="mt-5 mb-1.5 flex items-center justify-between px-2.5">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71717A]">
@@ -172,19 +176,27 @@ export function AdminNav({
           })}
         </nav>
       )}
+
+      {docsSection}
     </>
   );
 }
 
-/** Link to the team docs (wiki). Shown to staff only: admins here, team members on the board page. */
-export function DocsNavLink({ active = false, onClick }: { active?: boolean; onClick?: () => void }) {
+/** Opens the team docs (wiki) in place. Shown to staff only: admins here, team members on the board page. */
+export function DocsNavButton({ active, onClick }: { active: boolean; onClick: () => void }) {
   return (
-    <Link href="/client/docs" onClick={onClick} title="SOPs, specs and handovers" className={itemClass(active)}>
+    <button
+      type="button"
+      onClick={onClick}
+      title="SOPs, specs and handovers"
+      aria-current={active ? "page" : undefined}
+      className={itemClass(active)}
+    >
       <span className={active ? "text-[#09090B]" : "text-[#71717A]"}>
         <BookOpen size={15} />
       </span>
       <span className="flex-1 truncate">Docs</span>
-    </Link>
+    </button>
   );
 }
 
@@ -211,9 +223,9 @@ let spacesOpen: boolean | null = null;
 function readSpacesOpen() {
   if (spacesOpen === null) {
     try {
-      spacesOpen = localStorage.getItem(SPACES_KEY) === "1";
+      spacesOpen = localStorage.getItem(SPACES_KEY) !== "0";
     } catch {
-      spacesOpen = false;
+      spacesOpen = true;
     }
   }
   return spacesOpen;
@@ -237,64 +249,56 @@ function subscribeSpaces(listener: () => void) {
   };
 }
 
-/** One sidebar row that shows or hides all docs spaces, so many spaces don't fill the sidebar. */
+/** The "Docs spaces" section of the sidebar. Its heading shows or hides the list. */
 export function DocsSpacesMenu({ count, action, children }: { count: number; action?: ReactNode; children: ReactNode }) {
-  const open = useSyncExternalStore(subscribeSpaces, readSpacesOpen, () => false);
+  const open = useSyncExternalStore(subscribeSpaces, readSpacesOpen, () => true);
   const listId = useId();
   return (
-    <div className="mt-3">
-      <div className="flex items-center gap-1 rounded-lg pr-1 hover:bg-[#F4F4F5]/70">
+    <div className="mt-5">
+      <div className="mb-1.5 flex min-h-7 items-center gap-1 pr-1">
         <button
           type="button"
           aria-expanded={open}
           aria-controls={listId}
           onClick={() => setDocsSpacesOpen(!open)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-[#52525B] hover:text-[#09090B]"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-left text-[#71717A] transition hover:bg-[#F4F4F5]/70 hover:text-[#09090B]"
         >
-          <span className="text-[#71717A]">{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span>
-          <span className="flex-1 truncate">Docs spaces</span>
-          <span className="text-[11px] tabular-nums text-[#71717A]">{count}</span>
+          <span className="truncate text-[11px] font-semibold uppercase tracking-wider">Docs spaces</span>
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          <span className="ml-auto text-[11px] tabular-nums">{count}</span>
         </button>
         {action}
       </div>
-      <div id={listId} hidden={!open} className="mt-0.5 pl-2">
+      <div id={listId} hidden={!open} className="space-y-0.5">
         {children}
       </div>
     </div>
   );
 }
 
-/** Docs spaces as links, for the admin and board pages. Staff only: the API refuses clients. */
-export function DocsSpacesNav({ onClick }: { onClick?: () => void }) {
-  const [spaces, setSpaces] = useState<{ spaceId: string; name: string }[]>([]);
+/** Docs spaces under the boards, while another screen is open. Staff only: the API refuses clients. */
+export function DocsSpacesNav({ onOpen }: { onOpen: (spaceId?: string) => void }) {
+  const tree = useDocsTree();
   useEffect(() => {
-    let gone = false;
-    void (async () => {
-      const res = await fetch("/api/docs?nav=1", { credentials: "same-origin" }).catch(() => null);
-      const data = res?.ok ? await res.json().catch(() => null) : null;
-      if (!gone && data) setSpaces(data.spaces);
-    })();
-    return () => {
-      gone = true;
-    };
+    // Get Docs ready, so the first click opens it at once.
+    preloadDocs();
+    loadDocsTree().catch(() => {});
   }, []);
-  // Without spaces the Docs link above is enough.
-  if (spaces.length === 0) return null;
+  if (!tree) return null;
   return (
-    <DocsSpacesMenu count={spaces.length}>
-      <nav className="space-y-0.5" aria-label="Docs spaces">
-        {spaces.map((s) => (
-          <Link
-            key={s.spaceId}
-            href={`/client/docs?space=${encodeURIComponent(s.spaceId)}`}
-            onClick={onClick}
-            className={itemClass(false)}
-          >
-            <SpaceBadge space={s} />
-            <span className="flex-1 truncate">{s.name}</span>
-          </Link>
-        ))}
-      </nav>
+    <DocsSpacesMenu count={tree.spaces.length}>
+      {tree.spaces.map((s) => (
+        <button key={s.spaceId} type="button" onClick={() => onOpen(s.spaceId)} className={itemClass(false)}>
+          <SpaceBadge space={s} />
+          <span className="flex-1 truncate">{s.name}</span>
+        </button>
+      ))}
+      {tree.spaces.length === 0 && (
+        <button type="button" onClick={() => onOpen()} className={itemClass(false)}>
+          <Plus size={15} className="text-[#71717A]" />
+          <span className="flex-1 truncate">Create a space</span>
+        </button>
+      )}
     </DocsSpacesMenu>
   );
 }

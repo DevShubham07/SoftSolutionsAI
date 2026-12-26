@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Avatar, BrandMark } from "@/components/client/board-ui";
 import { loginHrefForCurrentPage } from "@/lib/client-links";
+import { clearDocsTree } from "@/components/client/docs/store";
 
 interface ProfileData {
   id: string;
@@ -237,6 +238,7 @@ export default function ProfilePage() {
 
   async function handleLogout() {
     await fetch("/api/login", { method: "DELETE", credentials: "same-origin" });
+    clearDocsTree();
     router.replace("/client");
   }
 

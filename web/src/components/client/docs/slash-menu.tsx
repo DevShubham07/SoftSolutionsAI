@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AtSign,
   CircleAlert,
   CircleCheck,
   Code2,
@@ -20,22 +21,23 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useSyncExternalStore } from "react";
 import { ClaudeLogo } from "@/components/client/claude-logo";
+import { type MentionItem, MentionList } from "@/components/client/mentions";
 import type { SlashItem } from "./extensions";
 
-/* The "/" menu. The editor plugin drives a small store; the React menu below only draws it. */
+/* The "/" and "@" menus. The editor plugin drives a small store; the React menus below only draw it. */
 
-interface SlashState {
-  items: SlashItem[];
+interface SlashState<T> {
+  items: T[];
   index: number;
   rect: DOMRect | null;
 }
 
-const CLOSED: SlashState = { items: [], index: 0, rect: null };
+const CLOSED: SlashState<never> = { items: [], index: 0, rect: null };
 
-export class SlashController {
-  private state: SlashState = CLOSED;
+export class SlashController<T> {
+  private state: SlashState<T> = CLOSED;
   private listeners = new Set<() => void>();
-  private command: ((item: SlashItem) => void) | null = null;
+  private command: ((item: T) => void) | null = null;
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -43,11 +45,11 @@ export class SlashController {
   };
   get = () => this.state;
 
-  private set(next: SlashState) {
+  private set(next: SlashState<T>) {
     this.state = next;
     this.listeners.forEach((fn) => fn());
   }
-  show(items: SlashItem[], rect: DOMRect | null, command: (item: SlashItem) => void) {
+  show(items: T[], rect: DOMRect | null, command: (item: T) => void) {
     const same = items.length === this.state.items.length && items.every((it, i) => it === this.state.items[i]);
     this.command = command;
     this.set({ items, rect, index: same ? this.state.index : 0 });
@@ -89,11 +91,38 @@ const ICONS: Record<string, ReactNode> = {
   quote: <Quote size={16} />,
   code: <Code2 size={16} />,
   divider: <Minus size={16} />,
+  mention: <AtSign size={16} />,
 };
 
 const MENU_HEIGHT = 320;
 
-export function SlashMenu({ controller }: { controller: SlashController }) {
+/** Next to the caret: under it, or above it near the bottom of the window. */
+function menuPlace(rect: DOMRect, width: number) {
+  const above = rect.bottom + MENU_HEIGHT > window.innerHeight && rect.top > MENU_HEIGHT;
+  return {
+    maxHeight: MENU_HEIGHT,
+    left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+    ...(above ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+  };
+}
+
+export function MentionMenu({ controller }: { controller: SlashController<MentionItem> }) {
+  const { items, index, rect } = useSyncExternalStore(controller.subscribe, controller.get, () => CLOSED);
+  if (!rect || items.length === 0) return null;
+  return (
+    <div
+      role="listbox"
+      aria-label="Mention a person or an issue"
+      data-lenis-prevent
+      className="fixed z-50 w-[min(21rem,calc(100vw-1rem))] overflow-y-auto rounded-lg border border-[#E4E4E7] bg-white py-1 shadow-xl"
+      style={menuPlace(rect, 336)}
+    >
+      <MentionList items={items} index={index} onPick={(item) => controller.pick(items.indexOf(item))} />
+    </div>
+  );
+}
+
+export function SlashMenu({ controller }: { controller: SlashController<SlashItem> }) {
   const { items, index, rect } = useSyncExternalStore(controller.subscribe, controller.get, () => CLOSED);
   const activeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -101,18 +130,13 @@ export function SlashMenu({ controller }: { controller: SlashController }) {
   }, [index]);
 
   if (!rect || items.length === 0) return null;
-  const above = rect.bottom + MENU_HEIGHT > window.innerHeight && rect.top > MENU_HEIGHT;
   return (
     <div
       role="listbox"
       aria-label="Insert"
       data-lenis-prevent
       className="fixed z-50 w-72 overflow-y-auto rounded-lg border border-[#E4E4E7] bg-white p-1 shadow-xl"
-      style={{
-        maxHeight: MENU_HEIGHT,
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - 296)),
-        ...(above ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
-      }}
+      style={menuPlace(rect, 288)}
     >
       {items.map((item, i) => (
         <button

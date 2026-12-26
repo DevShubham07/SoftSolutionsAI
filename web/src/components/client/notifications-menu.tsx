@@ -5,6 +5,7 @@ import {
   ArrowRightLeft,
   Bell,
   BellRing,
+  BookOpen,
   Check,
   CheckCheck,
   Loader2,
@@ -28,7 +29,8 @@ interface Settings {
 
 export interface FeedNotification {
   id: string;
-  kind: "created" | "assigned" | "moved" | "comment" | "test";
+  kind: "created" | "assigned" | "moved" | "comment" | "doc" | "test";
+  pageId?: string;
   boardId: string | null;
   cardId: string | null;
   commentId: string | null;
@@ -55,6 +57,7 @@ const KIND_STYLE: Record<FeedNotification["kind"], { icon: ReactNode; color: str
   assigned: { icon: <UserPlus size={15} />, color: "#2563EB", soft: "#EFF6FF" },
   moved: { icon: <ArrowRightLeft size={15} />, color: "#D97706", soft: "#FFFBEB" },
   comment: { icon: <MessageSquare size={15} />, color: "#16A34A", soft: "#F0FDF4" },
+  doc: { icon: <BookOpen size={15} />, color: "#0891B2", soft: "#ECFEFF" },
   test: { icon: <BellRing size={15} />, color: "#52525B", soft: "#F4F4F5" },
 };
 
@@ -282,13 +285,17 @@ export function NotificationsMenu({
 
   async function openItem(n: FeedNotification) {
     if (!n.read) void markRead({ ids: [n.id] });
-    if (!n.boardId || !n.cardId) return;
+    if (!n.pageId && (!n.boardId || !n.cardId)) return;
     setOpen(false);
     if (onOpenNotification) {
       await onOpenNotification(n);
       return;
     }
-    const params = new URLSearchParams({ boardId: n.boardId, cardId: n.cardId });
+    if (n.pageId) {
+      window.location.assign(`/client/docs?page=${encodeURIComponent(n.pageId)}`);
+      return;
+    }
+    const params = new URLSearchParams({ boardId: n.boardId ?? "", cardId: n.cardId ?? "" });
     if (n.commentId) params.set("commentId", n.commentId);
     const path = window.location.pathname.startsWith("/client/admin") ? "/client/admin" : "/client/board";
     router.push(`${path}?${params.toString()}`);
@@ -535,7 +542,7 @@ export function NotificationsMenu({
                       <AnimatePresence initial={false}>
                         {sec.items.map((n) => {
                           const st = KIND_STYLE[n.kind] ?? KIND_STYLE.test;
-                          const clickable = Boolean(n.boardId && n.cardId);
+                          const clickable = Boolean(n.pageId || (n.boardId && n.cardId));
                           return (
                             <motion.li
                               key={n.id}

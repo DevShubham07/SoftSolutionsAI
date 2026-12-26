@@ -120,7 +120,7 @@ export function DocsHome({
         {recent.length ? (
           <Tiles>{recent.map(tile)}</Tiles>
         ) : (
-          <p className="text-[14px] text-[#52525B]">No pages yet. Use Create at the top to write the first one.</p>
+          <p className="text-[14px] text-[#52525B]">No pages yet. Use New page at the top to write the first one.</p>
         )}
       </section>
 
