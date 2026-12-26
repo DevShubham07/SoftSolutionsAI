@@ -1,10 +1,11 @@
 "use client";
 
-import { BookOpen, FileText, Plus, Star, Trash2 } from "lucide-react";
+import { BookOpen, FileText, Pencil, Plus, Star, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
-import { SpaceBadge } from "@/components/client/admin-nav";
+import { SpaceBadge, SpaceLock } from "@/components/client/admin-nav";
 import { Avatar } from "@/components/client/board-ui";
 import {
+  type Board,
   type PageSummary,
   STARTER_SPACES,
   type SearchHit,
@@ -70,6 +71,7 @@ const byRecent = (a: PageSummary, b: PageSummary) => b.updatedAt.localeCompare(a
 
 export function DocsHome({
   spaces,
+  boards,
   pages,
   onOpen,
   onOpenSpace,
@@ -77,6 +79,7 @@ export function DocsHome({
   onQuickSpace,
 }: {
   spaces: Space[];
+  boards: Board[];
   pages: PageSummary[];
   onOpen: (id: string) => void;
   onOpenSpace: (id: string) => void;
@@ -150,7 +153,10 @@ export function DocsHome({
               >
                 <SpaceBadge space={s} size={40} />
                 <span className="min-w-0">
-                  <span className="block truncate text-[14px] font-semibold">{s.name}</span>
+                  <span className="flex items-center gap-1.5 text-[14px] font-semibold">
+                    <span className="truncate">{s.name}</span>
+                    <SpaceLock space={s} boards={boards} />
+                  </span>
                   <span className="block truncate text-[12px] text-[#71717A]">
                     {s.description || `${count} ${count === 1 ? "page" : "pages"}`}
                   </span>
@@ -166,18 +172,23 @@ export function DocsHome({
 
 export function SpaceHome({
   space,
+  boards,
   pages,
   onOpen,
   onNewPage,
+  onEdit,
   onDelete,
 }: {
   space: Space;
+  boards: Board[];
   pages: PageSummary[];
   onOpen: (id: string) => void;
   onNewPage: () => void;
+  onEdit?: () => void;
   onDelete?: () => void;
 }) {
   const inSpace = pages.filter((p) => p.spaceId === space.spaceId).sort(byRecent);
+  const board = boards.find((b) => b.boardId === space.boardId);
   return (
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-center gap-4">
@@ -188,7 +199,20 @@ export function SpaceHome({
             {space.description || `Created by ${space.createdBy.name}`} · {inSpace.length}{" "}
             {inSpace.length === 1 ? "page" : "pages"}
           </p>
+          <p className="mt-1 flex items-center gap-1.5 text-[12px] text-[#71717A]">
+            <SpaceLock space={space} boards={boards} />
+            {!space.boardId
+              ? "Everyone on the team can see this space"
+              : board
+                ? `Only people on the ${board.clientName} board can see this space`
+                : "Only admins can see this space: its board is archived or deleted"}
+          </p>
         </div>
+        {onEdit && (
+          <button type="button" className={btn} onClick={onEdit}>
+            <Pencil size={14} /> Edit space
+          </button>
+        )}
         {onDelete && (
           <button type="button" className={`${btn} hover:text-[#B91C1C]`} onClick={onDelete}>
             <Trash2 size={14} /> Delete space

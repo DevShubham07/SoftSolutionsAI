@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, ChartColumn, ChevronDown, ChevronRight, FolderKanban, LayoutDashboard, ListTodo, Plus, UserPlus, Users } from "lucide-react";
+import { BookOpen, ChartColumn, ChevronDown, ChevronRight, FolderKanban, LayoutDashboard, ListTodo, Lock, Plus, UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useEffect, useId, useSyncExternalStore } from "react";
 import { SidebarHeading, initials } from "@/components/client/board-ui";
@@ -215,6 +215,18 @@ export function SpaceBadge({ space, size = 20 }: { space: { spaceId: string; nam
   );
 }
 
+/** Marks a space that only the people on one board can see. */
+export function SpaceLock({ space, boards }: { space: { boardId?: string | null }; boards: { boardId: string; clientName: string }[] }) {
+  if (!space.boardId) return null;
+  const board = boards.find((b) => b.boardId === space.boardId);
+  const label = board ? `Only people on the ${board.clientName} board` : "Admins only: its board is archived or deleted";
+  return (
+    <span role="img" aria-label={label} title={label} className="shrink-0 text-[#71717A]">
+      <Lock size={12} />
+    </span>
+  );
+}
+
 const SPACES_KEY = "docs-spaces-open";
 const spacesListeners = new Set<() => void>();
 // Used on its own when the browser blocks storage.
@@ -291,6 +303,7 @@ export function DocsSpacesNav({ onOpen }: { onOpen: (spaceId?: string) => void }
         <button key={s.spaceId} type="button" onClick={() => onOpen(s.spaceId)} className={itemClass(false)}>
           <SpaceBadge space={s} />
           <span className="flex-1 truncate">{s.name}</span>
+          <SpaceLock space={s} boards={tree.boards} />
         </button>
       ))}
       {tree.spaces.length === 0 && (

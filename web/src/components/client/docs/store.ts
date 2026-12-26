@@ -4,9 +4,9 @@
 
 import { useSyncExternalStore } from "react";
 import { clearMentions } from "@/components/client/mentions";
-import { type Me, type PageSummary, type Space, api } from "./shared";
+import { type Board, type Me, type PageSummary, type Space, api } from "./shared";
 
-export type DocsTree = { user: Me; spaces: Space[]; pages: PageSummary[] };
+export type DocsTree = { user: Me; spaces: Space[]; boards: Board[]; pages: PageSummary[] };
 
 let tree: DocsTree | null = null;
 const treeListeners = new Set<() => void>();

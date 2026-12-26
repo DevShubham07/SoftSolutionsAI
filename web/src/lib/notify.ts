@@ -8,6 +8,7 @@ import {
   StoredUser,
   insertInAppNotifications,
   listNotificationUsers,
+  userCanAccessBoard,
 } from "@/lib/client-storage";
 import { isSmtpConfigured, sendEmail } from "@/lib/mailer";
 import { isStaff } from "@/lib/roles";
@@ -336,7 +337,7 @@ export async function notifyBoardEvent(input: NotifyInput): Promise<void> {
 /** Tells team members they were mentioned in a docs page or in a comment on one. Never throws. */
 export async function notifyDocMentions(input: {
   page: { pageId: string; title: string };
-  spaceName: string;
+  space: { name: string; boardId?: string | null };
   actor: { id: string; name: string };
   userIds: string[];
   /** The comment, when that is where the mention is. */
@@ -344,11 +345,17 @@ export async function notifyDocMentions(input: {
   origin: string;
 }): Promise<void> {
   try {
-    const { page, spaceName, actor, comment } = input;
+    const { page, space, actor, comment } = input;
     const ids = input.userIds.filter((id) => id !== actor.id);
     if (ids.length === 0) return;
     // Docs are for the team, whatever ids the text holds.
-    const users = (await listNotificationUsers(ids, false)).filter((u) => isStaff(u.role));
+    const staff = (await listNotificationUsers(ids, false)).filter((u) => isStaff(u.role));
+    // And some spaces are only for the people on one board.
+    const { boardId } = space;
+    const allowed = await Promise.all(
+      staff.map((u) => !boardId || userCanAccessBoard({ userId: u.id, role: u.role, boardId: u.boardId }, boardId))
+    );
+    const users = staff.filter((_, i) => allowed[i]);
     if (users.length === 0) return;
 
     const now = new Date();
@@ -374,7 +381,7 @@ export async function notifyDocMentions(input: {
             to: user.email,
             subject: `[Docs] ${rendered.headline} — ${truncate(page.title, 70)}`,
             text: [rendered.headline, page.title, ...(rendered.quote ? ["", `"${rendered.quote}"`] : []), "", `Open page: ${url}`].join("\n"),
-            html: emailLayout(rendered, { url, button: "Open page", label: "Docs", title: page.title, context: spaceName }),
+            html: emailLayout(rendered, { url, button: "Open page", label: "Docs", title: page.title, context: space.name }),
           })
         );
       }
@@ -391,7 +398,7 @@ export async function notifyDocMentions(input: {
           commentId: null,
           issueKey: null,
           cardTitle: truncate(page.title, 140),
-          boardName: `Docs · ${spaceName}`,
+          boardName: `Docs · ${space.name}`,
           headline: rendered.headline,
           quote: rendered.quote ? truncate(rendered.quote, 240) : null,
           actorName: actor.name,

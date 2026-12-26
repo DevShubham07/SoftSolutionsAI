@@ -17,14 +17,12 @@ import {
   DOC_BODY_MAX,
   DOC_TITLE_MAX,
   createDocPage,
-  getDocPage,
-  getDocSpace,
   listDocPageSummaries,
-  listDocSpaces,
   makeDocId,
   saveDocPage,
   searchDocPages,
 } from "@/lib/docs-storage";
+import { docsFor } from "@/lib/docs-access";
 import { notifyBoardEvent } from "@/lib/notify";
 
 interface JsonRpcRequest {
@@ -177,7 +175,7 @@ const DOC_TOOLS = [
   {
     name: "list_docs",
     description:
-      "List the team docs: every space and its pages (titles and ids, no text). Pass `query` to search titles and text instead. Team and admin only.",
+      "List the team docs you can open: every space and its pages (titles and ids, no text). Pass `query` to search titles and text instead. Team and admin only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -232,17 +230,25 @@ async function executeDocTool(user: StoredUser, name: string, args: Record<strin
   if (!isStaff(user.role)) return toolResult("Team docs are only available to admins and team members.", true);
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   const me = { id: user.id, name: user.name };
+  const docs = await docsFor({ userId: user.id, role: user.role, boardId: user.boardId });
   const link = (pageId: string) => `${origin}/client/docs?page=${encodeURIComponent(pageId)}`;
 
   if (name === "list_docs") {
     const query = str(args.query).trim();
     if (query) {
-      const results = await searchDocPages(query);
+      const results = await searchDocPages(query, docs.spaceIds);
       return toolResult({ results: results.map((r) => ({ ...r, url: link(r.pageId) })) });
     }
-    const [spaces, pages] = await Promise.all([listDocSpaces(), listDocPageSummaries(str(args.spaceId) || undefined)]);
+    const only = str(args.spaceId);
+    const pages = await listDocPageSummaries(only ? docs.spaceIds.filter((id) => id === only) : docs.spaceIds);
     return toolResult({
-      spaces: spaces.map((s) => ({ spaceId: s.spaceId, name: s.name, description: s.description })),
+      spaces: docs.spaces.map((s) => ({
+        spaceId: s.spaceId,
+        name: s.name,
+        description: s.description,
+        // Only people on this board can open the space; null means the whole team can.
+        boardId: s.boardId ?? null,
+      })),
       pages: pages.map((p) => ({
         pageId: p.pageId,
         spaceId: p.spaceId,
@@ -256,7 +262,7 @@ async function executeDocTool(user: StoredUser, name: string, args: Record<strin
   }
 
   if (name === "get_doc") {
-    const page = await getDocPage(str(args.pageId));
+    const page = await docs.page(str(args.pageId));
     if (!page) return toolResult(`No docs page with id '${str(args.pageId)}'.`, true);
     return toolResult({
       pageId: page.pageId,
@@ -274,10 +280,10 @@ async function executeDocTool(user: StoredUser, name: string, args: Record<strin
 
   if (name === "create_doc") {
     const spaceId = str(args.spaceId);
-    if (!(await getDocSpace(spaceId))) return toolResult(`No space with id '${spaceId}'. Call list_docs first.`, true);
+    if (!docs.space(spaceId)) return toolResult(`No space with id '${spaceId}'. Call list_docs first.`, true);
     const parentId = str(args.parentId) || null;
     if (parentId) {
-      const parent = await getDocPage(parentId);
+      const parent = await docs.page(parentId);
       if (!parent || parent.spaceId !== spaceId) return toolResult("Parent page not found in that space.", true);
     }
     const body = str(args.body);
@@ -302,7 +308,7 @@ async function executeDocTool(user: StoredUser, name: string, args: Record<strin
 
   if (name === "update_doc") {
     const pageId = str(args.pageId);
-    const current = await getDocPage(pageId);
+    const current = await docs.page(pageId);
     if (!current) return toolResult(`No docs page with id '${pageId}'.`, true);
     const title = typeof args.title === "string" ? args.title.trim().slice(0, DOC_TITLE_MAX) || current.title : current.title;
     const body = typeof args.body === "string" ? args.body : current.body;

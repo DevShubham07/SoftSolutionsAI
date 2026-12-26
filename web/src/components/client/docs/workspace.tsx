@@ -19,9 +19,9 @@ import { AnimatePresence, motion } from "motion/react";
 import dynamic from "next/dynamic";
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { DocsSpacesMenu, SpaceBadge, itemClass, setDocsSpacesOpen } from "@/components/client/admin-nav";
+import { DocsSpacesMenu, SpaceBadge, SpaceLock, itemClass, setDocsSpacesOpen } from "@/components/client/admin-nav";
 import { Avatar, EmptyState } from "@/components/client/board-ui";
-import { ConfirmDialog, CreateDialog, MoveDialog, SpaceDialog } from "@/components/client/docs/dialogs";
+import { ConfirmDialog, CreateDialog, MoveDialog, SpaceDialog, type SpaceFields } from "@/components/client/docs/dialogs";
 import type { DocHeading } from "@/components/client/docs/doc-editor";
 import { DocsHome, PageIcon, SearchResults, SpaceHome } from "@/components/client/docs/home";
 import { CommentsPanel, HistoryPanel, OnThisPage } from "@/components/client/docs/page-parts";
@@ -29,6 +29,7 @@ import {
   type Page,
   type PageSummary,
   type SearchHit,
+  type Board,
   type Space,
   type Version,
   type VersionMeta,
@@ -70,13 +71,14 @@ type Draft = {
 };
 
 type Dialog =
-  | { kind: "space" }
+  | { kind: "space"; space?: Space }
   | { kind: "create"; spaceId: string; parentId: string | null }
   | { kind: "move" }
   | { kind: "delete" }
   | { kind: "deleteSpace"; space: Space };
 
 const NO_SPACES: Space[] = [];
+const NO_BOARDS: Board[] = [];
 const NO_PAGES: PageSummary[] = [];
 
 /**
@@ -488,9 +490,15 @@ export function DocsWorkspace({
     }
   }
 
-  async function createSpace(name: string, description = "") {
+  async function editSpace(spaceId: string, fields: SpaceFields) {
+    if (!(await act({ action: "updateSpace", spaceId, ...fields }, "Space saved"))) return;
+    setDialog(null);
+    void loadTree();
+  }
+
+  async function createSpace(fields: SpaceFields) {
     try {
-      const data = await api<{ space: Space }>({ method: "POST", body: { action: "createSpace", name, description } });
+      const data = await api<{ space: Space }>({ method: "POST", body: { action: "createSpace", ...fields } });
       setDialog(null);
       await loadTree();
       setDocsSpacesOpen(true); // so the new space can be seen
@@ -503,6 +511,7 @@ export function DocsWorkspace({
   /* ---------- render ---------- */
 
   const isAdmin = me?.role === "admin";
+  const boards = tree?.boards ?? NO_BOARDS;
   const showSearch = !draft && query.trim().length > 0;
   const activeSpaceId = draft?.spaceId ?? page?.spaceId ?? current?.spaceId ?? spaceParam;
   const activeSpace = spaces.find((s) => s.spaceId === activeSpaceId);
@@ -627,6 +636,7 @@ export function DocsWorkspace({
                 >
                   <SpaceBadge space={s} />
                   <span className="truncate text-[13px] font-medium text-[#27272A]">{s.name}</span>
+                  <SpaceLock space={s} boards={boards} />
                 </button>
                 {isAdmin && (
                   <button
@@ -789,19 +799,24 @@ export function DocsWorkspace({
         {spaceParam && activeSpace ? (
           <SpaceHome
             space={activeSpace}
+            boards={boards}
             pages={pages}
             onOpen={(id) => go({ page: id })}
             onNewPage={() => askCreate(activeSpace.spaceId)}
+            onEdit={
+              isAdmin || activeSpace.createdBy.id === me?.id ? () => setDialog({ kind: "space", space: activeSpace }) : undefined
+            }
             onDelete={isAdmin ? () => askDeleteSpace(activeSpace) : undefined}
           />
         ) : (
           <DocsHome
             spaces={spaces}
+            boards={boards}
             pages={pages}
             onOpen={(id) => go({ page: id })}
             onOpenSpace={(id) => go({ space: id })}
             onNewSpace={() => setDialog({ kind: "space" })}
-            onQuickSpace={(name) => void createSpace(name)}
+            onQuickSpace={(name) => void createSpace({ name, description: "", boardId: null })}
           />
         )}
       </div>
@@ -1001,7 +1016,12 @@ export function DocsWorkspace({
       {main}
 
       {dialog?.kind === "space" && (
-        <SpaceDialog onClose={() => setDialog(null)} onCreate={(name, description) => void createSpace(name, description)} />
+        <SpaceDialog
+          space={dialog.space}
+          boards={boards}
+          onClose={() => setDialog(null)}
+          onSave={(fields) => (dialog.space ? editSpace(dialog.space.spaceId, fields) : createSpace(fields))}
+        />
       )}
       {dialog?.kind === "create" && (
         <CreateDialog

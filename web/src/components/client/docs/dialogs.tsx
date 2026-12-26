@@ -3,7 +3,7 @@
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { DOC_TEMPLATES, type DocTemplate } from "./templates";
-import { type Page, type PageSummary, type Space, btn, btnPrimary, iconBtn, input } from "./shared";
+import { type Board, type Page, type PageSummary, type Space, btn, btnPrimary, iconBtn, input } from "./shared";
 
 export function Modal({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   useEffect(() => {
@@ -27,32 +27,80 @@ export function Modal({ title, onClose, wide, children }: { title: string; onClo
   );
 }
 
-export function SpaceDialog({ onClose, onCreate }: { onClose: () => void; onCreate: (name: string, description: string) => void }) {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
+export type SpaceFields = { name: string; description: string; boardId: string | null };
+
+/** Makes a space, or changes `space`. */
+export function SpaceDialog({
+  space,
+  boards,
+  onClose,
+  onSave,
+}: {
+  space?: Space;
+  /** The boards this person is on. */
+  boards: Board[];
+  onClose: () => void;
+  onSave: (fields: SpaceFields) => Promise<void>;
+}) {
+  const [name, setName] = useState(space?.name ?? "");
+  const [description, setDescription] = useState(space?.description ?? "");
+  const [boardId, setBoardId] = useState(space?.boardId ?? "");
+  const [saving, setSaving] = useState(false);
+  const board = boards.find((b) => b.boardId === boardId);
+  const label = "mb-1.5 block text-xs font-medium text-[#52525B]";
   return (
-    <Modal title="New space" onClose={onClose}>
+    <Modal title={space ? "Edit space" : "New space"} onClose={onClose}>
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (name.trim()) onCreate(name.trim(), description.trim());
+          if (!name.trim() || saving) return;
+          setSaving(true);
+          await onSave({ name: name.trim(), description: description.trim(), boardId: boardId || null });
+          setSaving(false);
         }}
         className="space-y-3"
       >
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-[#52525B]">Name</span>
+          <span className={label}>Name</span>
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="e.g. Team SOPs, Client: Uptownie" className={input} />
         </label>
         <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-[#52525B]">What goes here (optional)</span>
+          <span className={label}>What goes here (optional)</span>
           <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={300} placeholder="Processes everyone on the team follows" className={input} />
         </label>
+        <div>
+          <label className="block">
+            <span className={label}>Who can see it</span>
+            <select value={boardId} onChange={(e) => setBoardId(e.target.value)} className={input}>
+              <option value="">Everyone on the team</option>
+              {boards.length > 0 && (
+                <optgroup label="Only people on a board">
+                  {boards.map((b) => (
+                    <option key={b.boardId} value={b.boardId}>
+                      {b.clientName}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {boardId && !board && <option value={boardId}>Admins only (its board is archived or deleted)</option>}
+            </select>
+          </label>
+          <p className="mt-1.5 text-[12px] text-[#71717A]">
+            {board
+              ? `Only team members on the ${board.clientName} board, and admins, can see this space and its pages. Clients never see Docs.`
+              : boardId
+                ? "Pick a board or the whole team to open it up again."
+                : space?.boardId
+                  ? "Every team member will be able to read all the pages in this space."
+                  : "Link it to a board to show it only to the people on that board."}
+          </p>
+        </div>
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className={btn} onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className={btnPrimary} disabled={!name.trim()}>
-            Create space
+          <button type="submit" className={btnPrimary} disabled={!name.trim() || saving}>
+            {space ? "Save" : "Create space"}
           </button>
         </div>
       </form>
