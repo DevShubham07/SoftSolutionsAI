@@ -4,6 +4,7 @@ import { getSessionFromCookies } from "@/lib/client-auth";
 import { isStaff } from "@/lib/roles";
 import {
   DEFAULT_LISTS,
+  boardsStamp,
   createBoard,
   deleteArchivedBoard,
   getBoard,
@@ -27,11 +28,21 @@ export async function GET(request: Request) {
   }
 
   try {
-    const availableBoards = await listUserBoards(session);
     const { searchParams } = new URL(request.url);
     const requested = searchParams.get("boardId")?.trim();
+    const isAdmin = session.role === "admin";
 
-    let targetBoardId = requested || availableBoards[0]?.boardId || null;
+    // This runs on every page load and after every save, so ask the database for everything at once.
+    // For clients and team members the full boards already hold the list of boards and the open one.
+    const [adminBoards, fullBoards, requestedBoard, requestedUsers] = await Promise.all([
+      isAdmin ? listUserBoards(session) : null,
+      isAdmin ? [] : listUserBoardsFull(session),
+      isAdmin && requested ? getBoard(requested) : null,
+      requested ? listAssignableUsers(requested) : null,
+    ]);
+    const availableBoards = adminBoards ?? fullBoards.map((b) => ({ boardId: b.boardId, clientName: b.clientName }));
+
+    const targetBoardId = requested || availableBoards[0]?.boardId || null;
 
     if (!targetBoardId) {
       return NextResponse.json({
@@ -49,14 +60,15 @@ export async function GET(request: Request) {
       });
     }
 
-    if (!(await userCanAccessBoard(session, targetBoardId))) {
+    // Someone's own full boards are exactly the ones they may open; anything else gets the full check.
+    const ownBoard = fullBoards.find((b) => b.boardId === targetBoardId);
+    if (!ownBoard && !(await userCanAccessBoard(session, targetBoardId))) {
       return NextResponse.json({ error: "You do not have access to this board" }, { status: 403 });
     }
 
-    const [board, assignableUsers, fullBoards] = await Promise.all([
-      getBoard(targetBoardId),
-      listAssignableUsers(targetBoardId),
-      session.role !== "admin" ? listUserBoardsFull(session) : Promise.resolve([]),
+    const [board, assignableUsers] = await Promise.all([
+      ownBoard ?? requestedBoard ?? getBoard(targetBoardId),
+      requestedUsers ?? listAssignableUsers(targetBoardId),
     ]);
 
     if (!board) {
@@ -80,6 +92,8 @@ export async function GET(request: Request) {
         role: session.role,
         boardId: session.boardId,
       },
+      // Compared with /api/board/changes to notice what other people change.
+      stamp: boardsStamp(isAdmin ? [board] : fullBoards),
       availableBoards: boardsWithCounts,
       allBoards:
         session.role !== "admin"

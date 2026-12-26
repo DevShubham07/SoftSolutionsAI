@@ -519,6 +519,36 @@ export async function listUserBoardsFull(user: {
     .toArray();
 }
 
+type BoardVersion = Pick<BoardData, "boardId" | "version">;
+
+/**
+ * Version numbers of the boards behind a page: for admins the given board (or all of them),
+ * for everyone else their own boards. Every write raises a board's version.
+ */
+export async function listBoardVersions(
+  user: { userId: string; role: "admin" | "member" | "client" },
+  boardId: string | null
+): Promise<BoardVersion[]> {
+  const { boards, users } = await getCollections();
+  const projection = { _id: 0, boardId: 1, version: 1 } as const;
+  if (user.role === "admin") {
+    return boards.find(boardId ? { boardId } : {}, { projection }).toArray();
+  }
+  const dbUser = await users.findOne({ id: user.userId }, { projection: { _id: 0, boardId: 1, boardIds: 1 } });
+  const ids = [dbUser?.boardId, ...(dbUser?.boardIds || [])].filter((id): id is string => Boolean(id));
+  return boards
+    .find({ $or: [{ "members.userId": user.userId }, { boardId: { $in: ids } }], ...NOT_ARCHIVED }, { projection })
+    .toArray();
+}
+
+/** One short text that differs whenever any of these boards has changed. */
+export function boardsStamp(boards: BoardVersion[]): string {
+  return boards
+    .map((b) => `${b.boardId}:${b.version ?? 0}`)
+    .sort()
+    .join("|") || "none";
+}
+
 /** Checks whether a user has access to the given boardId. */
 export async function userCanAccessBoard(
   user: { userId: string; role: "admin" | "member" | "client"; boardId: string | null },

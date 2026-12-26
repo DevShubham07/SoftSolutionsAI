@@ -264,6 +264,7 @@ export function BoardCardTile({
   dropLine,
   projectName,
   footerAction,
+  layoutDependency,
   onOpen,
   onDragStart,
   onDragEnd,
@@ -285,11 +286,14 @@ export function BoardCardTile({
   projectName?: string;
   /** Extra control shown next to the assignee (e.g. the mobile "move to" button). */
   footerAction?: ReactNode;
+  /** When given, the card is only measured for its move animation when this changes, and appears without a fade. */
+  layoutDependency?: string;
   onOpen: () => void;
   onDragStart: (e: DragEvent) => void;
   onDragEnd: () => void;
   onDragOver: (e: DragEvent) => void;
-  onDrop: (e: DragEvent) => void;
+  /** Leave out to let the column handle the drop. */
+  onDrop?: (e: DragEvent) => void;
 }) {
   const commentCount = card.comments?.length || 0;
   const priority = card.priority || "Medium";
@@ -297,8 +301,9 @@ export function BoardCardTile({
   return (
     <motion.div
       layout
+      layoutDependency={layoutDependency}
       layoutId={`card-${card.id}`}
-      initial={{ opacity: 0, y: 6 }}
+      initial={layoutDependency === undefined ? { opacity: 0, y: 6 } : false}
       animate={{
         opacity: isDragging ? 0.45 : 1,
         y: 0,
@@ -313,7 +318,6 @@ export function BoardCardTile({
       {(dropLine || showDropLine) && (
         <motion.span
           aria-hidden
-          layoutId="drop-line"
           initial={{ opacity: 0, scaleX: 0.6 }}
           animate={{ opacity: 1, scaleX: 1 }}
           transition={{ type: "spring", stiffness: 600, damping: 40 }}

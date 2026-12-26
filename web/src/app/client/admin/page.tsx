@@ -1,5 +1,6 @@
 "use client";
 
+import { createLoadGuard, useLiveChanges } from "@/components/client/use-live-changes";
 import { roleLabel, groupByRole } from "@/lib/roles";
 import {
   Activity,
@@ -127,6 +128,7 @@ interface AdminTicket extends BoardCard {
 }
 
 interface AdminOverviewResponse {
+  stamp?: string;
   user: {
     id: string;
     email: string;
@@ -440,8 +442,12 @@ export default function AdminPanelPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [boardAction, boardActionBusy]);
 
-  const loadOverview = useCallback(async () => {
+  const [loadGuard] = useState(createLoadGuard);
+  /** `canApply` marks a background refresh: it is dropped when it comes at a bad moment. */
+  const loadOverview = useCallback(async (canApply?: () => boolean) => {
+    const stillWanted = loadGuard.start(canApply);
     const res = await fetch("/api/admin/overview", { credentials: "same-origin" });
+    if (canApply && res.status >= 500) return; // the next check tries again
     if (res.status === 401) {
       router.replace(loginHrefForCurrentPage());
       return;
@@ -457,9 +463,13 @@ export default function AdminPanelPage() {
       return;
     }
     const json = (await res.json()) as AdminOverviewResponse;
+    if (!stillWanted()) return;
     setData(json);
     setLoading(false);
-  }, [router]);
+  }, [router, loadGuard]);
+
+  // Issues that other people create, move or edit show up on their own.
+  useLiveChanges({ boardId: null, stamp: data?.stamp, busy: saving, reload: loadOverview });
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -3529,7 +3539,7 @@ export default function AdminPanelPage() {
               className="fixed inset-y-0 right-0 z-[60] flex w-full max-w-3xl flex-col overflow-y-auto overscroll-contain border-l border-[#E4E4E7] bg-white p-5 shadow-2xl sm:p-6"
             >
               <CardDetailPanel
-                key={`${selectedTicket.boardId}:${selectedTicket.id}:${selectedTicket.updatedAt}`}
+                key={`${selectedTicket.boardId}:${selectedTicket.id}`}
                 card={selectedTicket}
                 boardId={selectedTicket.boardId}
                 clientName={selectedTicket.clientName}
@@ -3549,9 +3559,7 @@ export default function AdminPanelPage() {
                   setSelectedTicketKey(null);
                   setHighlightCommentId(null);
                 }}
-                onMutate={async (payload) => {
-                  await mutateTicket(selectedTicket.boardId, payload);
-                }}
+                onMutate={(payload) => mutateTicket(selectedTicket.boardId, payload)}
                 moveTargets={data.boards.map((b) => ({ boardId: b.boardId, clientName: b.clientName }))}
                 onMoveToBoard={async (toBoardId) => {
                   const moved = await mutateTicket(selectedTicket.boardId, {
