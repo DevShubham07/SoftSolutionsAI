@@ -13,6 +13,18 @@ import {
   userCanAccessBoard,
 } from "@/lib/client-storage";
 import { isStaff } from "@/lib/roles";
+import {
+  DOC_BODY_MAX,
+  DOC_TITLE_MAX,
+  createDocPage,
+  getDocPage,
+  getDocSpace,
+  listDocPageSummaries,
+  listDocSpaces,
+  makeDocId,
+  saveDocPage,
+  searchDocPages,
+} from "@/lib/docs-storage";
 import { notifyBoardEvent } from "@/lib/notify";
 
 interface JsonRpcRequest {
@@ -69,6 +81,10 @@ const SERVER_INSTRUCTIONS = [
   "For questions about overall progress, workload, deadlines or 'the dashboard', call get_dashboard first.",
   "Issues are referred to by keys like SOFT-2; pass them as `key` to get_task, move_task and add_comment.",
   "Ask the user before moving an issue or posting a comment, unless they already told you to.",
+  "Team docs (a wiki of spaces and pages, team and admin only): list_docs, get_doc, create_doc, update_doc.",
+  "Page text is Markdown. Before update_doc, call get_doc and pass its version as baseVersion; send the whole new text, not a diff.",
+  "Docs pages also support Markdown tables, '- [ ]' checklists, and coloured panels: a line '> [!INFO]' (or NOTE, SUCCESS, WARNING, ERROR) followed by '> ' lines. The page title is separate, so don't repeat it as a heading.",
+  "To show a Claude artifact in a page, put its link alone on a line as [Title](https://claude.ai/artifact/…); the page shows it as a card that opens it on claude.ai.",
 ].join(" ");
 
 const MCP_TOOLS = [
@@ -156,6 +172,154 @@ const MCP_TOOLS = [
   },
 ];
 
+const DOC_TOOLS = [
+  {
+    name: "list_docs",
+    description:
+      "List the team docs: every space and its pages (titles and ids, no text). Pass `query` to search titles and text instead. Team and admin only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Optional search text." },
+        spaceId: { type: "string", description: "Optional: only pages in this space." },
+      },
+    },
+  },
+  {
+    name: "get_doc",
+    description: "Read one docs page: its Markdown text, version, space, parent and comments.",
+    inputSchema: {
+      type: "object",
+      properties: { pageId: { type: "string", description: "Page id from list_docs." } },
+      required: ["pageId"],
+    },
+  },
+  {
+    name: "create_doc",
+    description: "Create a docs page in a space, optionally inside another page. Text is Markdown.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        spaceId: { type: "string", description: "Space id from list_docs." },
+        parentId: { type: "string", description: "Optional parent page id (same space)." },
+        title: { type: "string" },
+        body: { type: "string", description: "Markdown text." },
+      },
+      required: ["spaceId", "title"],
+    },
+  },
+  {
+    name: "update_doc",
+    description:
+      "Replace a docs page's title and/or text. The previous text is kept in the page's history. Pass the version from get_doc as baseVersion; it fails if someone saved since.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pageId: { type: "string" },
+        baseVersion: { type: "number", description: "The version get_doc returned." },
+        title: { type: "string", description: "New title (omit to keep)." },
+        body: { type: "string", description: "Whole new Markdown text (omit to keep)." },
+      },
+      required: ["pageId", "baseVersion"],
+    },
+  },
+];
+
+const DOC_TOOL_NAMES = new Set(DOC_TOOLS.map((t) => t.name));
+
+async function executeDocTool(user: StoredUser, name: string, args: Record<string, unknown>, origin: string) {
+  if (!isStaff(user.role)) return toolResult("Team docs are only available to admins and team members.", true);
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const me = { id: user.id, name: user.name };
+  const link = (pageId: string) => `${origin}/client/docs?page=${encodeURIComponent(pageId)}`;
+
+  if (name === "list_docs") {
+    const query = str(args.query).trim();
+    if (query) {
+      const results = await searchDocPages(query);
+      return toolResult({ results: results.map((r) => ({ ...r, url: link(r.pageId) })) });
+    }
+    const [spaces, pages] = await Promise.all([listDocSpaces(), listDocPageSummaries(str(args.spaceId) || undefined)]);
+    return toolResult({
+      spaces: spaces.map((s) => ({ spaceId: s.spaceId, name: s.name, description: s.description })),
+      pages: pages.map((p) => ({
+        pageId: p.pageId,
+        spaceId: p.spaceId,
+        parentId: p.parentId,
+        title: p.title,
+        version: p.version,
+        updatedBy: p.updatedBy.name,
+        updatedAt: p.updatedAt,
+      })),
+    });
+  }
+
+  if (name === "get_doc") {
+    const page = await getDocPage(str(args.pageId));
+    if (!page) return toolResult(`No docs page with id '${str(args.pageId)}'.`, true);
+    return toolResult({
+      pageId: page.pageId,
+      spaceId: page.spaceId,
+      parentId: page.parentId,
+      title: page.title,
+      version: page.version,
+      updatedBy: page.updatedBy.name,
+      updatedAt: page.updatedAt,
+      body: page.body,
+      comments: page.comments.map((c) => ({ author: c.author.name, body: c.body, createdAt: c.createdAt })),
+      url: link(page.pageId),
+    });
+  }
+
+  if (name === "create_doc") {
+    const spaceId = str(args.spaceId);
+    if (!(await getDocSpace(spaceId))) return toolResult(`No space with id '${spaceId}'. Call list_docs first.`, true);
+    const parentId = str(args.parentId) || null;
+    if (parentId) {
+      const parent = await getDocPage(parentId);
+      if (!parent || parent.spaceId !== spaceId) return toolResult("Parent page not found in that space.", true);
+    }
+    const body = str(args.body);
+    if (body.length > DOC_BODY_MAX) return toolResult("Text is too long; split it into sub-pages.", true);
+    const now = new Date().toISOString();
+    const page = {
+      pageId: makeDocId("page"),
+      spaceId,
+      parentId,
+      title: str(args.title).trim().slice(0, DOC_TITLE_MAX) || "Untitled",
+      body,
+      version: 1,
+      createdBy: me,
+      createdAt: now,
+      updatedBy: me,
+      updatedAt: now,
+      comments: [],
+    };
+    await createDocPage(page);
+    return toolResult({ ok: true, pageId: page.pageId, version: 1, url: link(page.pageId) });
+  }
+
+  if (name === "update_doc") {
+    const pageId = str(args.pageId);
+    const current = await getDocPage(pageId);
+    if (!current) return toolResult(`No docs page with id '${pageId}'.`, true);
+    const title = typeof args.title === "string" ? args.title.trim().slice(0, DOC_TITLE_MAX) || current.title : current.title;
+    const body = typeof args.body === "string" ? args.body : current.body;
+    if (body.length > DOC_BODY_MAX) return toolResult("Text is too long; split it into sub-pages.", true);
+    const res = await saveDocPage(pageId, Number(args.baseVersion), { title, body }, me);
+    if (res.status === "missing") return toolResult("Page not found.", true);
+    if (res.status === "conflict") {
+      return toolResult(
+        `Page changed since version ${String(args.baseVersion)} (now ${res.page.version}, by ${res.page.updatedBy.name}). Call get_doc again and redo the edit.`,
+        true
+      );
+    }
+    return toolResult({ ok: true, pageId, version: res.page.version, url: link(pageId) });
+  }
+
+  return toolResult(`Unknown tool: ${name}`, true);
+}
+
 async function authenticateBearer(request: Request): Promise<StoredUser | null> {
   const authHeader = request.headers.get("authorization") || "";
   const apiKeyHeader = request.headers.get("x-api-key") || "";
@@ -191,6 +355,10 @@ async function executeTool(
 
   if (name === "get_dashboard") {
     return toolResult(await buildDashboard(sessionLike, origin));
+  }
+
+  if (DOC_TOOL_NAMES.has(name)) {
+    return executeDocTool(user, name, args, origin);
   }
 
   // Let Claude use the key people see in the app ("SOFT-2") instead of internal ids.
@@ -451,7 +619,7 @@ export async function GET() {
     name: "softsolutionsai-mcp",
     version: "1.0.0",
     transport: "streamable-http",
-    tools: MCP_TOOLS.map((t) => t.name),
+    tools: [...MCP_TOOLS, ...DOC_TOOLS].map((t) => t.name),
   });
 }
 
@@ -489,7 +657,8 @@ export async function POST(request: Request) {
   }
 
   if (method === "tools/list") {
-    return rpcOk(id, { tools: MCP_TOOLS });
+    // Docs tools are listed only for staff, who are the only ones allowed to call them.
+    return rpcOk(id, { tools: isStaff(user.role) ? [...MCP_TOOLS, ...DOC_TOOLS] : MCP_TOOLS });
   }
 
   if (method === "tools/call") {

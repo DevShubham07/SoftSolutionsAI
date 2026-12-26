@@ -21,7 +21,8 @@ export function SiteHeader() {
   const isWorkspace =
     pathname?.startsWith("/client/board") ||
     pathname?.startsWith("/client/admin") ||
-    pathname?.startsWith("/client/profile");
+    pathname?.startsWith("/client/profile") ||
+    pathname?.startsWith("/client/docs");
 
   useEffect(() => {
     let active = true;

@@ -1,0 +1,281 @@
+import { NextResponse } from "next/server";
+import { getSessionFromCookies, type SessionUser } from "@/lib/client-auth";
+import { listUserBoards } from "@/lib/client-storage";
+import { isStaff } from "@/lib/roles";
+import {
+  DOC_ASSET_MAX_BYTES,
+  DOC_BODY_MAX,
+  DOC_COMMENT_MAX,
+  DOC_SPACE_NAME_MAX,
+  DOC_TITLE_MAX,
+  addDocComment,
+  archiveDocPageTree,
+  createDocPage,
+  createDocSpace,
+  deleteDocComment,
+  archiveDocSpace,
+  getDocAsset,
+  getDocPage,
+  getDocSpace,
+  getDocVersion,
+  listDocPageSummaries,
+  listDocSpaces,
+  listDocVersions,
+  makeDocId,
+  moveDocPage,
+  renameDocSpace,
+  saveDocAsset,
+  saveDocPage,
+  searchDocPages,
+  setDocStar,
+  type DocAuthor,
+  type DocPage,
+} from "@/lib/docs-storage";
+
+/*
+ * Team docs API. Staff only (admin + team members); clients get 403.
+ *   GET  /api/docs                      spaces + page tree (no text)
+ *   GET  /api/docs?pageId=…             one page with comments and its version list
+ *   GET  /api/docs?pageId=…&version=n   one old version's text
+ *   GET  /api/docs?q=…                  search
+ *   GET  /api/docs?asset=…              an uploaded image (artifact thumbnails)
+ *   POST /api/docs  { action, … }       every change (see the switch below)
+ */
+
+type Staff = SessionUser & { role: "admin" | "member" };
+
+async function requireStaff(): Promise<Staff | NextResponse> {
+  const session = await getSessionFromCookies();
+  if (!session) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+  if (!isStaff(session.role)) return NextResponse.json({ error: "Docs are for the team only" }, { status: 403 });
+  return session as Staff;
+}
+
+const author = (s: SessionUser): DocAuthor => ({ id: s.userId, name: s.name });
+/** A page as the browser gets it: without the list of who starred it. */
+const publicPage = (page: DocPage) => ({ ...page, starredBy: undefined });
+const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+export async function GET(request: Request) {
+  const session = await requireStaff();
+  if (session instanceof NextResponse) return session;
+
+  try {
+    const { searchParams } = new URL(request.url);
+    const pageId = searchParams.get("pageId");
+    const q = searchParams.get("q");
+    const assetId = searchParams.get("asset");
+
+    if (assetId) {
+      const asset = await getDocAsset(assetId);
+      if (!asset) return bad("Image not found", 404);
+      return new NextResponse(new Uint8Array(asset.data), {
+        headers: {
+          "Content-Type": asset.contentType,
+          // Assets never change once uploaded; private because only signed-in staff may see them.
+          "Cache-Control": "private, max-age=31536000, immutable",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+
+    if (q !== null) {
+      return NextResponse.json({ results: await searchDocPages(q) });
+    }
+
+    if (pageId) {
+      const versionParam = searchParams.get("version");
+      if (versionParam) {
+        const version = await getDocVersion(pageId, Number(versionParam));
+        if (!version) return bad("That version doesn't exist", 404);
+        return NextResponse.json({ version });
+      }
+      const [page, versions] = await Promise.all([getDocPage(pageId), listDocVersions(pageId)]);
+      if (!page) return bad("Page not found. It may have been deleted.", 404);
+      return NextResponse.json({ page: publicPage(page), versions });
+    }
+
+    // Just the names for the portal sidebar.
+    if (searchParams.has("nav")) {
+      const [spaces, boards] = await Promise.all([listDocSpaces(), listUserBoards(session)]);
+      return NextResponse.json({
+        spaces: spaces.map(({ spaceId, name }) => ({ spaceId, name })),
+        boards: boards.map(({ boardId, clientName }) => ({ boardId, clientName })),
+      });
+    }
+
+    const [spaces, summaries] = await Promise.all([listDocSpaces(), listDocPageSummaries()]);
+    // Who else starred a page is nobody's business: send only whether you did.
+    const pages = summaries.map(({ starredBy, ...p }) => ({ ...p, starred: Boolean(starredBy?.includes(session.userId)) }));
+    return NextResponse.json({
+      user: { id: session.userId, name: session.name, role: session.role },
+      spaces,
+      pages,
+    });
+  } catch (err) {
+    console.error("docs GET failed", err);
+    return bad("Couldn't load docs. Try again in a moment.", 500);
+  }
+}
+
+export async function POST(request: Request) {
+  const session = await requireStaff();
+  if (session instanceof NextResponse) return session;
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return bad("Invalid request");
+  }
+  const action = str(body.action);
+  const now = new Date().toISOString();
+  const me = author(session);
+
+  try {
+    switch (action) {
+      case "createSpace": {
+        const name = str(body.name).trim().slice(0, DOC_SPACE_NAME_MAX);
+        if (!name) return bad("Give the space a name");
+        const space = {
+          spaceId: makeDocId("space"),
+          name,
+          description: str(body.description).trim().slice(0, 300),
+          createdBy: me,
+          createdAt: now,
+        };
+        await createDocSpace(space);
+        return NextResponse.json({ space });
+      }
+
+      case "renameSpace": {
+        const name = str(body.name).trim().slice(0, DOC_SPACE_NAME_MAX);
+        if (!name) return bad("Give the space a name");
+        const ok = await renameDocSpace(str(body.spaceId), name, str(body.description).trim().slice(0, 300));
+        return ok ? NextResponse.json({ ok: true }) : bad("Space not found", 404);
+      }
+
+      case "deleteSpace": {
+        if (session.role !== "admin") return bad("Only an admin can delete a space", 403);
+        const res = await archiveDocSpace(str(body.spaceId), Number(body.seenPages) || 0);
+        if (res === "more_pages") return bad("Pages were added to this space. Reload and check them first.", 409);
+        return res === "deleted" ? NextResponse.json({ ok: true }) : bad("Space not found", 404);
+      }
+
+      case "createPage": {
+        const spaceId = str(body.spaceId);
+        if (!(await getDocSpace(spaceId))) return bad("Space not found", 404);
+        const parentId = str(body.parentId) || null;
+        if (parentId) {
+          const parent = await getDocPage(parentId);
+          if (!parent || parent.spaceId !== spaceId) return bad("Parent page not found", 404);
+        }
+        if (str(body.body).length > DOC_BODY_MAX) return bad("This page is too long to save. Split it into sub-pages.");
+        const page = {
+          pageId: makeDocId("page"),
+          spaceId,
+          parentId,
+          title: str(body.title).trim().slice(0, DOC_TITLE_MAX) || "Untitled",
+          body: str(body.body),
+          version: 1,
+          createdBy: me,
+          createdAt: now,
+          updatedBy: me,
+          updatedAt: now,
+          comments: [],
+        };
+        await createDocPage(page);
+        return NextResponse.json({ page });
+      }
+
+      case "savePage": {
+        const title = str(body.title).trim().slice(0, DOC_TITLE_MAX) || "Untitled";
+        const text = str(body.body);
+        if (text.length > DOC_BODY_MAX) return bad("This page is too long to save. Split it into sub-pages.");
+        const res = await saveDocPage(str(body.pageId), Number(body.baseVersion), { title, body: text }, me);
+        if (res.status === "missing") return bad("Page not found. It may have been deleted.", 404);
+        if (res.status === "conflict") {
+          return NextResponse.json(
+            { error: `${res.page.updatedBy.name} saved this page while you were editing.`, page: publicPage(res.page) },
+            { status: 409 }
+          );
+        }
+        return NextResponse.json({ page: publicPage(res.page) });
+      }
+
+      case "restoreVersion": {
+        const pageId = str(body.pageId);
+        const old = await getDocVersion(pageId, Number(body.version));
+        if (!old) return bad("That version doesn't exist", 404);
+        const res = await saveDocPage(pageId, Number(body.baseVersion), { title: old.title, body: old.body }, me, old.version);
+        if (res.status === "missing") return bad("Page not found", 404);
+        if (res.status === "conflict") return bad("The page changed while you were looking. Reload and try again.", 409);
+        return NextResponse.json({ page: publicPage(res.page) });
+      }
+
+      case "setStar": {
+        const ok = await setDocStar(str(body.pageId), session.userId, body.starred === true);
+        return ok ? NextResponse.json({ ok: true }) : bad("Page not found", 404);
+      }
+
+      case "movePage": {
+        const res = await moveDocPage(str(body.pageId), str(body.parentId) || null);
+        if (res === "cycle") return bad("A page can't go inside one of its own sub-pages");
+        return res === "moved" ? NextResponse.json({ ok: true }) : bad("Page not found", 404);
+      }
+
+      case "deletePage": {
+        const page = await getDocPage(str(body.pageId));
+        if (!page) return bad("Page not found", 404);
+        if (session.role !== "admin" && page.createdBy.id !== session.userId) {
+          return bad("Only an admin or the page's author can delete it", 403);
+        }
+        const count = await archiveDocPageTree(page.pageId);
+        return NextResponse.json({ ok: true, deleted: count });
+      }
+
+      case "uploadAsset": {
+        const m = str(body.dataUrl).match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+        if (!m) return bad("Use a JPEG, PNG or WebP image");
+        const data = Buffer.from(m[2], "base64");
+        if (!data.length) return bad("That image is empty");
+        if (data.length > DOC_ASSET_MAX_BYTES) return bad("That image is too large. Try a smaller screenshot.");
+        const assetId = makeDocId("asset");
+        await saveDocAsset({
+          assetId,
+          contentType: m[1] as "image/jpeg" | "image/png" | "image/webp",
+          data,
+          bytes: data.length,
+          uploadedBy: me,
+          createdAt: now,
+        });
+        return NextResponse.json({ assetId, url: `/api/docs?asset=${assetId}` });
+      }
+
+      case "addComment": {
+        const text = str(body.body).trim();
+        if (!text) return bad("Write a comment first");
+        if (text.length > DOC_COMMENT_MAX) return bad("That comment is too long");
+        const comment = { id: makeDocId("dcmt"), author: me, body: text, createdAt: now };
+        const ok = await addDocComment(str(body.pageId), comment);
+        return ok ? NextResponse.json({ comment }) : bad("Page not found", 404);
+      }
+
+      case "deleteComment": {
+        const ok = await deleteDocComment(
+          str(body.pageId),
+          str(body.commentId),
+          session.role === "admin" ? null : session.userId
+        );
+        return ok ? NextResponse.json({ ok: true }) : bad("Comment not found, or it isn't yours", 404);
+      }
+
+      default:
+        return bad("Unknown action");
+    }
+  } catch (err) {
+    console.error(`docs ${action} failed`, err);
+    return bad("Something went wrong. Try again.", 500);
+  }
+}
